@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">相机收片</string>
+    <style name="InboxTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#D3F574</item>
+        <item name="android:windowBackground">#101316</item>
+        <item name="android:statusBarColor">#101316</item>
+        <item name="android:navigationBarColor">#101316</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

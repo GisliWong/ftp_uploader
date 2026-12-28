@@ -1,0 +1,44 @@
+# Signing materials and local configuration
+.keys/
+*.pass
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.pem
+*.key
+.env
+.env.*
+local.properties
+keystore.properties
+signing.properties
+.aws/
+.codex/
+.agents/
+
+# Build output, packages and caches
+/build/
+/dist/
+*.apk
+*.aab
+*.apks
+*.idsig
+*.class
+*.dex
+*.py[cod]
+__pycache__/
+.venv/
+.gradle/
+
+# Editors, device captures and local photographs
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+*.part
+*.[aA][rR][wW]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+/*.png
