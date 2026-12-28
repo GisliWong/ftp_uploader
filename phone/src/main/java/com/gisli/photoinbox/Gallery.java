@@ -4,10 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
 import android.graphics.Matrix;
-import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.media.ExifInterface;
 import android.os.Handler;
@@ -62,7 +59,8 @@ public final class Gallery extends GridView {
         super(activity);
         this.activity = activity;
         this.directory = directory;
-        setNumColumns(3);
+        setColumnWidth(dp(activity, 96));
+        setNumColumns(AUTO_FIT);
         setHorizontalSpacing(dp(activity, 4));
         setVerticalSpacing(dp(activity, 4));
         setStretchMode(STRETCH_COLUMN_WIDTH);
@@ -118,7 +116,6 @@ public final class Gallery extends GridView {
                     int index = Arrays.asList(files).indexOf(anchor);
                     if (index >= 0) setSelectionFromTop(index, top);
                 }
-                setContentDescription(files.length == 0 ? "暂无照片，等待相机上传" : null);
                 if (listener != null) listener.onCount(files.length);
                 invalidate();
             });
@@ -133,49 +130,6 @@ public final class Gallery extends GridView {
         thumbnails.shutdownNow();
         main.removeCallbacksAndMessages(null);
         cache.evictAll();
-    }
-
-    @Override protected void dispatchDraw(Canvas canvas) {
-        super.dispatchDraw(canvas);
-        if (files.length != 0 || !scanned) return;
-        float d = getResources().getDisplayMetrics().density;
-        float x = getWidth() / 2f, y = getHeight() / 2f;
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(1.7f * d);
-        p.setStrokeJoin(Paint.Join.ROUND);
-        if (getHeight() > 116 * d) {
-            y += 17 * d;
-            float cy = y - 37 * d;
-            p.setColor(0xff394249);
-            canvas.drawRoundRect(x - 24*d, cy - 19*d, x + 16*d, cy + 10*d, 5*d, 5*d, p);
-            p.setColor(SURFACE);
-            p.setStyle(Paint.Style.FILL);
-            canvas.drawRoundRect(x - 17*d, cy - 12*d, x + 23*d, cy + 17*d, 5*d, 5*d, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setColor(0xff819097);
-            canvas.drawRoundRect(x - 17*d, cy - 12*d, x + 23*d, cy + 17*d, 5*d, 5*d, p);
-            Path mountains = new Path();
-            mountains.moveTo(x - 16*d, cy + 10*d);
-            mountains.lineTo(x - 5*d, cy);
-            mountains.lineTo(x + 6*d, cy + 10*d);
-            mountains.lineTo(x + 13*d, cy + 4*d);
-            mountains.lineTo(x + 22*d, cy + 12*d);
-            canvas.drawPath(mountains, p);
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(GREEN);
-            canvas.drawCircle(x + 11*d, cy - 4*d, 3*d, p);
-        }
-        p.setStyle(Paint.Style.FILL);
-        p.setTextAlign(Paint.Align.CENTER);
-        p.setTextSize(14*d);
-        p.setColor(WHITE);
-        canvas.drawText("暂无照片", x, y, p);
-        if (getHeight() > 60*d) {
-            p.setTextSize(12*d);
-            p.setColor(MUTED);
-            canvas.drawText("相机上传完成后，照片会显示在这里", x, y + 22*d, p);
-        }
     }
 
     private final class Tiles extends BaseAdapter {

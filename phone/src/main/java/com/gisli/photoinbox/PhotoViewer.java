@@ -51,7 +51,7 @@ final class PhotoViewer extends Dialog {
         window.setNavigationBarColor(Color.BLACK);
         FrameLayout stage = new FrameLayout(activity);
         stage.setBackgroundColor(Color.BLACK);
-        stage.setFitsSystemWindows(true);
+        MainActivity.protectEdges(window, stage);
         setContentView(stage);
         window.setLayout(-1, -1);
         image = new Preview();
@@ -64,9 +64,9 @@ final class PhotoViewer extends Dialog {
         counter = label("", 14, WHITE);
         TextView save = action("导出原图", view -> PhotoExport.save(activity, files[position]));
         save.setTextColor(GREEN);
-        header.addView(close, dp(activity, 94), dp(activity, 52));
-        header.addView(counter, new LinearLayout.LayoutParams(0, -1, 1));
-        header.addView(save, dp(activity, 94), dp(activity, 52));
+        header.addView(close, new LinearLayout.LayoutParams(0, -2, 1f));
+        header.addView(counter, new LinearLayout.LayoutParams(0, -2, 1.3f));
+        header.addView(save, new LinearLayout.LayoutParams(0, -2, 1.5f));
         stage.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         footer = bar(false);
@@ -86,9 +86,10 @@ final class PhotoViewer extends Dialog {
         details.setPadding(0, dp(activity, 4), 0, 0);
         info.addView(name, -1, -2);
         info.addView(details, -1, -2);
-        footer.addView(left, dp(activity, 54), dp(activity, 76));
-        footer.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
-        footer.addView(right, dp(activity, 54), dp(activity, 76));
+        footer.setMinimumHeight(dp(activity, 76));
+        footer.addView(left, dp(activity, 52), -2);
+        footer.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+        footer.addView(right, dp(activity, 52), -2);
         stage.addView(footer, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         navigate(0);
     }
@@ -104,6 +105,8 @@ final class PhotoViewer extends Dialog {
 
     private TextView action(String value, View.OnClickListener click) {
         TextView text = label(value, 15, WHITE);
+        text.setMinHeight(dp(activity, 52));
+        text.setPadding(0, dp(activity, 5), 0, dp(activity, 5));
         text.setOnClickListener(click);
         text.setFocusable(true);
         return text;
@@ -111,6 +114,8 @@ final class PhotoViewer extends Dialog {
 
     private LinearLayout bar(boolean top) {
         LinearLayout bar = new LinearLayout(activity);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBaselineAligned(false);
         bar.setBackground(new GradientDrawable(top ? GradientDrawable.Orientation.TOP_BOTTOM
                 : GradientDrawable.Orientation.BOTTOM_TOP, new int[] {0xcf000000, 0x41000000}));
         return bar;

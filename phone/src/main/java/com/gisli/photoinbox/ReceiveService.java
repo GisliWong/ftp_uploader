@@ -42,14 +42,14 @@ public final class ReceiveService extends Service {
     private boolean notificationPending;
 
     // Activity and service share a process. Do not persist or broadcast the PIN.
-    interface Observer { void changed(String address, String pin, int received, String status); }
+    interface Observer { void changed(String address, String pin, int received, String status, int batchPercent); }
     private static Observer observer;
     private static ReceiveService live;
     private static String last = "仅用于可信局域网  ·  FTP 明文传输";
 
     static void attach(Observer next) {
         observer = next;
-        if (live == null) next.changed(null, null, 0, last);
+        if (live == null) next.changed(null, null, 0, last, -1);
         else live.publish();
     }
 
@@ -212,7 +212,8 @@ public final class ReceiveService extends Service {
 
     private void publish() {
         if (observer != null) observer.changed(host, code, progress.sessionCount,
-                progress.title() + "\n" + progress.summary());
+                progress.title() + "\n" + progress.summary(),
+                !progress.active() ? -1 : progress.unknown() ? -2 : progress.percent());
     }
 
     private void update(String status) {
@@ -278,7 +279,7 @@ public final class ReceiveService extends Service {
         if (live == this) {
             live = null;
             last = reason;
-            if (observer != null) observer.changed(null, null, progress.sessionCount, reason);
+            if (observer != null) observer.changed(null, null, progress.sessionCount, reason, -1);
         }
     }
 

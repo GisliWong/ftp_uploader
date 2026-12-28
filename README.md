@@ -7,11 +7,15 @@ Send original JPEG and Sony ARW files from a Sony A7R II to an Android phone ove
 | App | Environment | Build output |
 | --- | --- | --- |
 | [FTP Uploader 1.6](app/src/main) | Sony A7R II (ILCE-7RM2) with PlayMemories Camera Apps (PMCA), API 10 | `dist/CameraUploader.apk` |
-| [Photo Inbox 1.3](phone/src/main) · 相机收片 | Android 8.0 and later, API 26+ | `dist/PhotoInbox.apk` |
+| [Photo Inbox 1.4](phone/src/main) · 相机收片 | Android 8.0 and later, API 26+ | `dist/PhotoInbox.apk` |
 
 Both interfaces use Simplified Chinese. The camera's bitmap font covers its menus even on firmware with limited Chinese glyphs. Other camera models and firmware versions may behave differently.
 
 **Use a trusted private network.** FTP sends the pairing code and photos in clear text. Keep the receiver off the public internet and stop reception when you finish.
+
+## Phone layout in 1.4
+
+The phone IP and pairing code each have their own row. The numbers adapt to the available width, and the receiver panel scrolls on short screens. On wider windows the photo gallery appears beside the controls. Tap **相册** to browse full screen and **接收** to return. During a transfer the receiver displays batch progress.
 
 ## First transfer
 
@@ -54,7 +58,7 @@ Use `python build.py app` or `python build.py phone` to build one APK. The build
 
 **Keep `.keys/` private.** The first build generates `local.p12` and `local.pass`. Back up both outside Git and reuse them for updates. A build with another key cannot update an existing installation in place. Export private photos before any uninstall.
 
-The [desktop checks](tests) cover camera controls, thumbnail extraction, date folders, real loopback transfers, cancellations, retries and multiple tasks per pairing. They require Python and the JDK only. Device-specific power management, Wi-Fi, keypad behavior and Android folder permissions still need hardware checks.
+The [desktop checks](tests) cover phone layout sizing, camera controls, thumbnail extraction, date folders, real loopback transfers, cancellations, retries and multiple tasks per pairing. They require Python and the JDK only. Device-specific power management, Wi-Fi, keypad behavior and Android folder permissions still need hardware checks.
 
 The generated artwork is included. After changing Chinese camera text, regenerate the font sheet and glyph table together with `python tools/camera_sheet.py`. Use `python tools/icons.py` for launcher artwork. Regeneration requires Pillow, fontTools and ImageMagick with the `magick` executable. See [artwork sources and licenses](tools/ui-source/README.md).
 

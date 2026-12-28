@@ -3,13 +3,16 @@ package com.gisli.photoinbox;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.Configuration;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.content.res.ColorStateList;
+import android.text.TextPaint;
+import android.util.TypedValue;
 import android.os.Bundle;
-import android.text.TextUtils;
-import android.view.Gravity;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.os.Build;
 import android.view.View;
-import android.widget.ImageView;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -29,11 +32,12 @@ import static com.gisli.photoinbox.Gallery.*;
 
 /** Album and controls for the local receiver. */
 public final class MainActivity extends Activity {
-    private static final int BG = 0xff101316, PANEL = 0xff1c2227, INK = 0xff18200f;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private File root;
     private Gallery gallery;
-    private LinearLayout content;
+    private LinearLayout content, album;
+    private View brand, notifications;
+    private ProgressBar progress;
     private ScrollView controls;
     private TextView state, address, pin, message, toggle, count, expand, switchIp, hint;
     private boolean running, pending, expanded;
@@ -48,80 +52,69 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         guide = new FirstRun(this, saved);
         root = new File(getFilesDir(), "photos");
-        LinearLayout frame = column();
-        frame.setBackgroundColor(BG);
-        frame.setFitsSystemWindows(true);
-        setContentView(frame);
-        LinearLayout title = row();
-        title.setPadding(d(16), d(6), d(10), d(6));
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_launcher);
-        title.addView(icon, d(38), d(38));
-        TextView name = text("相机收片", 22, WHITE, true);
-        name.setPadding(d(10), 0, 0, 0);
-        title.addView(name, weight());
-        title.addView(button("帮助与关于", MUTED, BG, v -> help()), d(108), d(48));
-        frame.addView(title, -1, -2);
-        content = new LinearLayout(this);
-        frame.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        controls = new ScrollView(this);
-        controls.setVerticalScrollBarEnabled(false);
-        LinearLayout card = column();
-        card.setBackground(round(PANEL, 22));
-        card.setPadding(d(18), d(12), d(18), d(18));
-        controls.setPadding(d(16), 0, d(16), 0);
-        controls.addView(card, -1, -2);
-        content.addView(controls);
-        LinearLayout line = row();
-        state = text("", 14, GREEN, true);
-        line.addView(state, weight());
-        switchIp = button("切换网络", MUTED, PANEL, v -> choose(false));
-        line.addView(switchIp, d(88), d(46));
-        card.addView(line, -1, -2);
-        LinearLayout values = row();
-        address = value(values, "手机 IP 地址", 1.6f);
-        pin = value(values, "配对码", 1);
-        pin.setTextColor(GREEN);
-        card.addView(values, -1, d(70));
-        hint = text("", 12, MUTED, false);
-        hint.setPadding(0, d(6), 0, d(14));
-        card.addView(hint, -1, -2);
-        toggle = button("", INK, GREEN, v -> {
-            if (running || pending) stop();
-            else choose(true);
+        setContentView(R.layout.activity_inbox);
+        protectEdges(getWindow(), findViewById(R.id.inbox_root));
+        content = findViewById(R.id.panes);
+        album = findViewById(R.id.album);
+        controls = findViewById(R.id.controls);
+        brand = findViewById(R.id.brand);
+        state = findViewById(R.id.receiver_state);
+        address = findViewById(R.id.phone_ip);
+        pin = findViewById(R.id.pairing_code);
+        toggle = findViewById(R.id.receive_toggle);
+        destination = findViewById(R.id.folder);
+        expand = findViewById(R.id.album_toggle);
+        count = findViewById(R.id.album_count);
+        switchIp = findViewById(R.id.change_network);
+        hint = findViewById(R.id.instructions);
+        notifications = findViewById(R.id.notification_settings);
+        message = findViewById(R.id.status);
+        progress = findViewById(R.id.batch_progress);
+        if (saved != null) {
+            selectedAddress = saved.getString("address");
+            expanded = saved.getBoolean("expanded");
+        }
+        findViewById(R.id.help).setOnClickListener(v -> help());
+        switchIp.setOnClickListener(v -> choose(false));
+        toggle.setOnClickListener(v -> {
+            if (running || pending) stop(); else choose(true);
         });
-        toggle.setTextSize(16);
-        card.addView(toggle, -1, d(50));
-        destination = button("", MUTED, PANEL, v -> chooseAlbum());
-        destination.setSingleLine(true);
-        destination.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        card.addView(destination, -1, d(46));
+        destination.setOnClickListener(v -> chooseAlbum());
+        notifications.setOnClickListener(v -> openNotifications());
+        expand.setOnClickListener(v -> showAlbum(!expanded));
         folderLabel();
 
-        LinearLayout album = column();
-        content.addView(album, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout heading = row();
-        heading.setPadding(d(18), 0, d(10), 0);
-        heading.addView(text("收到的照片", 18, WHITE, true), -2, -2);
-        count = text("", 14, MUTED, false);
-        count.setPadding(d(10), 0, 0, 0);
-        heading.addView(count, weight());
-        expand = button("展开相册", GREEN, BG, v -> { expanded = !expanded; layout(); });
-        heading.addView(expand, d(88), d(48));
-        album.addView(heading, -1, d(56));
+        FrameLayout host = findViewById(R.id.gallery_host);
         gallery = new Gallery(this, root);
-        gallery.setCountListener(n -> count.setText(n + " 张"));
-        gallery.setPadding(d(12), 0, d(12), d(6));
-        album.addView(gallery, new LinearLayout.LayoutParams(-1, 0, 1));
+        gallery.setPadding(0, 0, 0, dp(this, 8));
+        host.addView(gallery, 0, new FrameLayout.LayoutParams(-1, -1));
+        gallery.setEmptyView(findViewById(R.id.gallery_empty));
+        gallery.setCountListener(n -> {
+            count.setText(getString(R.string.inbox_count,n));
+            describeAlbum(n);
+        });
 
-        message = text("", 13, MUTED, false);
-        message.setGravity(Gravity.CENTER);
-        message.setMaxLines(3);
-        message.setPadding(d(8), d(8), d(8), d(10));
-        message.setBackgroundColor(PANEL);
-        frame.addView(message, -1, -2);
-        layout();
+        // Size against the usable viewport after insets, including split-screen and resizes.
+        content.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (r-l != or-ol || b-t != ob-ot) layout();
+        });
+        album.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            boolean show = expanded || content.getOrientation() == LinearLayout.HORIZONTAL
+                    || b-t >= dp(this, 116);
+            v.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+        });
+        View networkRow = (View) switchIp.getParent();
+        networkRow.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (r > l && r-l != or-ol)
+                switchIp.setMaxWidth(InboxSizing.actionMaxWidth(r-l, getResources().getDisplayMetrics().density));
+        });
+        address.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (r-l != or-ol) fitNumber(address, R.dimen.ip_size);
+        });
+        pin.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (running && r-l != or-ol) fitNumber(pin, R.dimen.pin_size);
+        });
+        showAlbum(expanded);
         idle("仅用于可信局域网  ·  FTP 明文传输");
     }
 
@@ -142,6 +135,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         guide.save(out);
+        out.putBoolean("expanded", expanded);
+        out.putString("address", selectedAddress);
         super.onSaveInstanceState(out);
     }
 
@@ -163,20 +158,92 @@ public final class MainActivity extends Activity {
         layout();
     }
 
+    static void protectEdges(Window window, View root) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets safe = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+                return insets;
+            });
+            root.requestApplyInsets();
+        } else {
+            root.setFitsSystemWindows(true);
+        }
+    }
+
+    // Retain wrap_content height and normal line breaking even in a very narrow freeform window.
+    private void fitNumber(TextView view, int dimension) {
+        int width = view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight();
+        if (width <= 0) return;
+        TextPaint paint = new TextPaint(view.getPaint());
+        float preferred = getResources().getDimension(dimension);
+        paint.setTextSize(preferred);
+        float needed = paint.measureText(view.getText().toString());
+        float size = InboxSizing.numberSize(preferred, needed, width, getResources().getDisplayMetrics().density);
+        // Hinting on some OEM fonts rounds each digit at the chosen size.
+        float min = 14 * getResources().getDisplayMetrics().density;
+        paint.setTextSize(size);
+        while (size > min && paint.measureText(view.getText().toString()) > width - 1) {
+            size = Math.max(min, size - 1);
+            paint.setTextSize(size);
+        }
+        if (Math.abs(view.getTextSize()-size) > .1f) view.setTextSize(TypedValue.COMPLEX_UNIT_PX,size);
+    }
+
+    private void setIp(String value) {
+        address.setText(value == null ? "未连接" : value);
+        fitNumber(address, R.dimen.ip_size);
+    }
+
+    private void setPin(String value) {
+        boolean empty = value == null;
+        pin.setText(empty ? getString(R.string.pin_hint) : value);
+        pin.setTextColor(getColor(empty ? R.color.inbox_muted : R.color.inbox_accent));
+        if (empty) pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        else fitNumber(pin, R.dimen.pin_size);
+    }
+
+    private void describeAlbum(int photos) {
+        expand.setContentDescription(expanded ? getString(R.string.close_album_desc)
+                : getString(R.string.open_album_desc, photos));
+    }
+
+    private void showAlbum(boolean open) {
+        expanded = open;
+        controls.setVisibility(open ? View.GONE : View.VISIBLE);
+        album.setVisibility(View.VISIBLE);
+        expand.setText(open ? R.string.back_receiver : R.string.open_album);
+        describeAlbum(gallery.countPhotos());
+        layout();
+    }
+
+    @Override public void onBackPressed() {
+        if (expanded) showAlbum(false);
+        else super.onBackPressed();
+    }
+
     private void layout() {
-        Configuration c = getResources().getConfiguration();
-        boolean wide = c.screenWidthDp >= 640 && c.screenWidthDp > c.screenHeightDp;
+        float density = getResources().getDisplayMetrics().density;
+        int width = Math.round(content.getWidth() / density);
+        int height = Math.round(content.getHeight() / density);
+        if (width <= 0 || height <= 0) return;
+        boolean wide = InboxSizing.twoPanes(width,height);
+        brand.setVisibility(width < 340 || getResources().getConfiguration().fontScale > 1.45f
+                ? View.GONE : View.VISIBLE);
         content.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        controls.setVisibility(expanded ? View.GONE : View.VISIBLE);
-        controls.setLayoutParams(wide ? new LinearLayout.LayoutParams(d(356), -1) :
-                new LinearLayout.LayoutParams(-1, Math.min(d(344), d(c.screenHeightDp * .57f))));
-        content.getChildAt(1).setLayoutParams(wide ? weight() : new LinearLayout.LayoutParams(-1, 0, 1));
-        expand.setText(expanded ? "接收设置" : "展开相册");
-        gallery.setNumColumns(Math.max(3, (c.screenWidthDp - (wide && !expanded ? 356 : 0)) / 118));
+        controls.setLayoutParams(wide ? new LinearLayout.LayoutParams(dp(this, InboxSizing.controls(width)), -1)
+                : new LinearLayout.LayoutParams(-1, -2));
+        album.setLayoutParams(wide ? new LinearLayout.LayoutParams(0, -1, 1)
+                : new LinearLayout.LayoutParams(-1, 0, 1));
+        if (wide || expanded) album.setVisibility(View.VISIBLE);
+        fitNumber(address,R.dimen.ip_size);
+        if (running) fitNumber(pin,R.dimen.pin_size);
     }
 
     private void folderLabel() {
-        destination.setText("保存位置  ·  " + AlbumStorage.label(this) + "   ›");
+        destination.setText(getString(R.string.folder_label, AlbumStorage.label(this)));
     }
 
     private void chooseAlbum() {
@@ -272,7 +339,7 @@ public final class MainActivity extends Activity {
                     if (labels[i].equals(selectedAddress)) active = i;
                 }
                 selectedAddress = labels[active];
-                address.setText(selectedAddress);
+                setIp(selectedAddress);
                 if (!interact) return;
                 if (start) {
                     begin(options.get(active));
@@ -280,7 +347,7 @@ public final class MainActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle("选择相机可访问的地址")
                             .setSingleChoiceItems(labels, active, (dialog, index) -> {
                                 selectedAddress = labels[index];
-                                address.setText(selectedAddress);
+                                setIp(selectedAddress);
                                 dialog.dismiss();
                             }).setNegativeButton("取消", null).show();
                 }
@@ -293,7 +360,7 @@ public final class MainActivity extends Activity {
         pending = true;
         state.setText("正在启动…");
         toggle.setText("取消");
-        switchIp.setVisibility(View.INVISIBLE);
+        switchIp.setVisibility(View.GONE);
         try {
             ReceiveService.start(this, ip.getHostAddress());
         } catch (RuntimeException e) {
@@ -303,17 +370,15 @@ public final class MainActivity extends Activity {
     }
 
     private void receiveHint() {
-        hint.setText(FirstRun.notifications(this)
-                ? "可切到后台，收片结束后请在这里或通知栏停止接收"
-                : "建议开启通知以查看后台进度，点此设置");
-        hint.setOnClickListener(v -> {
-            if (!FirstRun.notifications(this)) {
-                try {
-                    startActivity(new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
-                } catch (RuntimeException ignored) { message.setText("请在系统设置中开启通知"); }
-            }
-        });
+        hint.setText(R.string.active_hint);
+        notifications.setVisibility(FirstRun.notifications(this) ? View.GONE : View.VISIBLE);
+    }
+
+    private void openNotifications() {
+        try {
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } catch (RuntimeException ignored) { message.setText("请在系统设置中开启通知"); }
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] grants) {
@@ -327,7 +392,12 @@ public final class MainActivity extends Activity {
         ReceiveService.stop(this);
     }
 
-    private void render(String ip, String code, int saved, String status) {
+    private void render(String ip, String code, int saved, String status, int percent) {
+        progress.setVisibility(percent == -1 ? View.GONE : View.VISIBLE);
+        progress.setIndeterminate(percent == -2);
+        if (percent >= 0) progress.setContentDescription(getString(R.string.batch_progress) + " " + percent + "%");
+        else progress.setContentDescription("正在接收照片");
+        if (percent >= 0) progress.setProgress(percent);
         generation++;
         if (ip == null) {
             idle(status);
@@ -341,16 +411,16 @@ public final class MainActivity extends Activity {
             return;
         }
         selectedAddress = ip;
-        address.setText(ip);
+        setIp(ip);
         pending = code == null;
         running = !pending;
-        pin.setText(pending ? "——" : code);
+        setPin(code);
         state.setText(pending ? "正在启动…" : "●  正在接收");
         state.setTextColor(GREEN);
-        switchIp.setVisibility(View.INVISIBLE);
+        switchIp.setVisibility(View.GONE);
         toggle.setText(pending ? "取消" : "停止接收");
         toggle.setTextColor(WHITE);
-        toggle.setBackground(round(0xff394149, 14));
+        toggle.setBackgroundTintList(ColorStateList.valueOf(getColor(R.color.inbox_stop)));
         receiveHint();
         message.setText(status);
     }
@@ -360,13 +430,14 @@ public final class MainActivity extends Activity {
         state.setText("●  接收已关闭");
         state.setTextColor(MUTED);
         switchIp.setVisibility(View.VISIBLE);
-        address.setText(selectedAddress == null ? "未连接" : selectedAddress);
-        pin.setText("——");
+        setIp(selectedAddress);
+        setPin(null);
         toggle.setText("开启接收");
-        toggle.setTextColor(INK);
-        toggle.setBackground(round(GREEN, 14));
-        hint.setOnClickListener(null);
-        hint.setText("连接同一 Wi-Fi，或让相机连接手机热点");
+        toggle.setTextColor(getColor(R.color.inbox_ink));
+        toggle.setBackgroundTintList(ColorStateList.valueOf(getColor(R.color.inbox_accent)));
+        notifications.setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);
+        hint.setText(R.string.address_hint);
         message.setText(status);
     }
 
@@ -384,12 +455,12 @@ public final class MainActivity extends Activity {
                 + "相册显示应用内照片和当前授权目录的照片。点开可滑动、缩放或导出原图。部分 ARW 无内嵌预览，原片仍可导出。",
             "开启接收后可切换应用。建议允许通知，完成后在通知栏或接收页停止接收。若锁屏断线，请检查后台耗电限制和热点自动关闭设置。\n\n"
                 + "网络变化或服务被系统停止时，重新开启接收并在相机更新 IP 和配对码。同名文件不会覆盖，请检查目标目录、写入权限和剩余空间。",
-            "相机收片  v1.3\ncom.gisli.photoinbox\nAndroid 8.0 及以上\n\n"
+            "相机收片  v1.4\ncom.gisli.photoinbox\nAndroid 8.0 及以上\n\n"
                 + "与 A7R II 机内 FTP Uploader 配套，在局域网接收、浏览和导出 JPG 与 ARW 原片。\n\n"
                 + "本应用独立开发，与索尼无隶属关系。应用代码、图标和商标归各自权利人。接收与导出照片不改变照片的权利归属。\n\n"
                 + "机内配套应用使用 Noto Sans SC 字体及 Lucide 图标，许可文本随相机安装包提供。"
         };
-        new AlertDialog.Builder(this).setTitle("相机收片  v1.3")
+        new AlertDialog.Builder(this).setTitle("相机收片  v1.4")
                 .setItems(sections, (dialog, i) -> {
                     boolean about = i == sections.length-1;
                     AlertDialog page = new AlertDialog.Builder(this).setTitle(sections[i])
@@ -403,62 +474,5 @@ public final class MainActivity extends Activity {
                     else guide.restart();
                 })
                 .setNegativeButton("关闭", null).show();
-    }
-
-    private TextView value(LinearLayout parent, String caption, float weight) {
-        LinearLayout group = column();
-        group.setGravity(Gravity.CENTER_VERTICAL);
-        parent.addView(group, new LinearLayout.LayoutParams(0, -1, weight));
-        group.addView(text(caption, 12, MUTED, false));
-        TextView number = text("", 24, WHITE, true);
-        number.setSingleLine(true);
-        number.setPadding(0, d(6), d(6), 0);
-        number.setAutoSizeTextTypeUniformWithConfiguration(12, 24, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-        group.addView(number, -1, d(40));
-        return number;
-    }
-
-    private int d(float n) { return dp(this, n); }
-
-    private LinearLayout column() {
-        LinearLayout view = new LinearLayout(this);
-        view.setOrientation(LinearLayout.VERTICAL);
-        return view;
-    }
-
-    private LinearLayout row() {
-        LinearLayout view = new LinearLayout(this);
-        view.setGravity(Gravity.CENTER_VERTICAL);
-        return view;
-    }
-
-    private LinearLayout.LayoutParams weight() { return new LinearLayout.LayoutParams(0, -1, 1); }
-
-    private GradientDrawable round(int color, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setCornerRadius(d(radius));
-        shape.setColor(color);
-        return shape;
-    }
-
-    private TextView text(String value, float sp, int color, boolean bold) {
-        TextView text = new TextView(this);
-        text.setText(value);
-        text.setTextSize(sp);
-        text.setGravity(Gravity.CENTER_VERTICAL);
-        text.setTextColor(color);
-        if (bold) text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setEllipsize(TextUtils.TruncateAt.END);
-        text.setMaxLines(2);
-        return text;
-    }
-
-    private TextView button(String value, int color, int bg, View.OnClickListener onClick) {
-        TextView button = text(value, 14, color, true);
-        button.setGravity(Gravity.CENTER);
-        button.setBackground(round(bg, 14));
-        button.setFocusable(true);
-        button.setOnClickListener(onClick);
-        return button;
     }
 }

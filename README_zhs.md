@@ -7,11 +7,15 @@
 | 应用 | 运行环境 | 构建产物 |
 | --- | --- | --- |
 | [相机端 FTP Uploader 1.6](app/src/main) | 支持 PlayMemories Camera Apps（PMCA）的索尼 A7R II（ILCE-7RM2），API 10 | `dist/CameraUploader.apk` |
-| [手机端相机收片 1.3](phone/src/main) | Android 8.0 及以上，API 26+ | `dist/PhotoInbox.apk` |
+| [手机端相机收片 1.4](phone/src/main) | Android 8.0 及以上，API 26+ | `dist/PhotoInbox.apk` |
 
 两端均使用简体中文。相机端内置菜单字形和图标，兼容中文字体不完整的机身。其他机型及固件的按键和网络行为可能不同。
 
 **请只在可信的局域网内使用。** FTP 明文传输配对码和照片。不要将接收端暴露在公网，传完请停止接收。
+
+## 手机端 1.4 界面
+
+手机 IP 和配对码分行显示，字号随可用宽度调整。屏幕较矮时可上下滚动接收面板，宽屏时接收区与相册并排显示。点「相册」展开浏览，点「接收」返回设置。传输时可在接收页查看整批进度。
 
 ## 第一次传图
 
@@ -54,7 +58,7 @@ python tools/run_tests.py
 
 **请勿公开 `.keys/`。** 第一次构建会自动生成 `local.p12` 和 `local.pass`。请在 Git 仓库之外成对备份，后续更新沿用同一签名。换用新密钥构建的 APK 无法直接覆盖原签名版本。若需要卸载，请先导出应用内照片。
 
-[桌面测试](tests)只依赖 Python 和 JDK，覆盖按键、缩略图提取、日期目录、FTP 回环传输、取消重试和一次配对连续上传多批。机身节电策略、按键、实际 Wi-Fi 和手机目录权限仍需结合真机检查。
+[桌面测试](tests)只依赖 Python 和 JDK，覆盖手机布局尺寸、相机按键、缩略图提取、日期目录、FTP 回环传输、取消重试和一次配对连续上传多批。机身节电策略、按键、实际 Wi-Fi 和手机目录权限仍需结合真机检查。
 
 仓库已包含生成的图片资源。新增相机中文文案后，用 `python tools/camera_sheet.py` 同步更新字形图和字符表。启动图标可用 `python tools/icons.py` 重新生成。资源生成需要 Pillow、fontTools 和提供 `magick` 命令的 ImageMagick。参见[素材来源与许可](tools/ui-source/README.md)。
 
