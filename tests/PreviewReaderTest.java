@@ -57,6 +57,28 @@ public final class PreviewReaderTest {
     public static void main(String[] args) throws Exception {
         File temp = File.createTempFile("pmca-preview-",".bin");
         try {
+            for (ByteOrder order : new ByteOrder[]{ByteOrder.LITTLE_ENDIAN, ByteOrder.BIG_ENDIAN}) {
+                ByteBuffer t = ByteBuffer.allocate(100).order(order);
+                t.putShort((short)(order==ByteOrder.LITTLE_ENDIAN ? 0x4949 : 0x4d4d));
+                t.putShort((short)42).putInt(8).putShort((short)1);
+                t.putShort((short)0x8769).putShort((short)4).putInt(1).putInt(26).putInt(0);
+                t.putShort((short)2);
+                t.putShort((short)0x9004).putShort((short)2).putInt(20).putInt(60);
+                t.putShort((short)0x9003).putShort((short)2).putInt(20).putInt(80).putInt(0);
+                t.position(60);
+                t.put("2022:01:01 08:09:10".getBytes("US-ASCII")).put((byte)0);
+                t.put("2024:02:29 05:06:07".getBytes("US-ASCII")).put((byte)0);
+                Files.write(temp.toPath(), t.array());
+                check("2024:02:29".equals(PreviewReader.captureDate(temp)), "TIFF original date");
+                ByteBuffer wrapped = ByteBuffer.allocate(114);
+                wrapped.putShort((short)0xffd8).putShort((short)0xffe1).putShort((short)108);
+                wrapped.putInt(0x45786966).putShort((short)0).put(t.array()).putShort((short)0xffd9);
+                Files.write(temp.toPath(), wrapped.array());
+                check("2024:02:29".equals(PreviewReader.captureDate(temp)), "JPEG original date");
+                t.putInt(48, Integer.MAX_VALUE);
+                Files.write(temp.toPath(),t.array());
+                check("2022:01:01".equals(PreviewReader.captureDate(temp)), "fallback to digitized date");
+            }
             byte[] jpg = jpeg(160,120);
             expect(temp,jpg,jpg,1,0,false);
             byte[] full = jpeg(640,480);

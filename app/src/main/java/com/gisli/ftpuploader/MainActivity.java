@@ -11,7 +11,6 @@ import android.view.KeyEvent;
 
 import java.io.File;
 import java.io.IOException;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -33,7 +32,6 @@ public final class MainActivity extends Activity {
     private TransferPower power;
     private boolean scanning, exitAfterStop;
     private volatile int generation;
-    private volatile boolean cancelled;
     private volatile FtpSession session;
     private List<File> photos = Collections.emptyList();
 
@@ -64,6 +62,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() { handle(BACK); }
 
     void handle(int action) {
+        if (action == IMAGE_INDEX && controls.page != PICK) return;
         if (action != OK && wifi.cancelPicker() && action == BACK) return;
         if (screen.cancelling) return;
         int previous = controls.page;
@@ -99,12 +98,13 @@ public final class MainActivity extends Activity {
                 List<File> batch = new ArrayList<File>();
                 for (int index=0; index<photos.size(); index++)
                     if (controls.includes(index)) batch.add(photos.get(index));
+                Conflict policy = controls.policy;
                 controls.reset();
                 picker.clear();
-                if (!batch.isEmpty()) beginUpload(batch);
+                if (!batch.isEmpty()) beginUpload(batch,policy);
                 break;
         }
-        if (controls.page == PICK) picker.show(photos, controls.photo);
+        if (controls.page == PICK) picker.show(photos, controls);
         else if (controls.page == REVIEW && previous != REVIEW)
             screen.review = (controls.byFolder ? controls.chosen.cardinality() + " 个文件夹   " : "")
                     + screen.format + "    共 " + controls.quantity() + " 张";
@@ -131,20 +131,23 @@ public final class MainActivity extends Activity {
             File dcim = new File(storage, "DCIM");
             ArrayList<File> queue = new ArrayList<File>();
             queue.add(dcim.isDirectory() ? dcim : storage);
-            while (!queue.isEmpty() && found.size() < 10000) {
+            java.util.HashSet<String> visited = new java.util.HashSet<String>();
+            while (!queue.isEmpty()) {
                 if (ticket != generation) return;
                 File folder = queue.remove(queue.size() - 1);
+                try { if (!visited.add(folder.getCanonicalPath())) continue; }
+                catch (IOException unreadable) { continue; }
                 File[] children = folder.listFiles();
                 if (children == null) continue;
                 for (File file : children) {
                     if (file.isDirectory()) {
-                        if (!file.getName().startsWith(".") && queue.size() < 2000) queue.add(file);
+                        if (!file.getName().startsWith(".")) queue.add(file);
                     } else {
                         String lower = file.getName().toLowerCase(Locale.US);
                         boolean jpg = lower.endsWith(".jpg") || lower.endsWith(".jpeg");
                         boolean raw = lower.endsWith(".arw");
                         if (((jpg && !imageType.equals("RAW")) || (raw && !imageType.equals("JPEG")))
-                                && file.length() > 0 && file.length() <= 512L * 1024 * 1024) {
+                                && file.isFile() && file.length() > 0 && file.length() <= 512L * 1024 * 1024) {
                             found.add(file);
                         }
                     }
@@ -158,17 +161,12 @@ public final class MainActivity extends Activity {
                     return byTime != 0 ? byTime : a.getAbsolutePath().compareTo(b.getAbsolutePath());
                 }
             });
-            List<File> pending = new ArrayList<File>();
-            for (File file : found) {
-                if (ticket != generation) return;
-                if (!isUploaded(file)) pending.add(file);
-            }
+            Collections.reverse(found);
             main.post(() -> {
                 if (ticket != generation) return;
                 scanning = false;
-                Collections.reverse(pending);
-                photos = pending;
-                screen.summary = pending.isEmpty() ? "暂无待传照片" : "待传 " + pending.size() + " 张";
+                photos = found;
+                screen.summary = found.isEmpty() ? "暂无有效照片" : "共 " + found.size() + " 张";
                 if (screen.status.length() == 0 || "正在扫描，请稍候".equals(screen.status))
                     screen.status = "已扫描 " + found.size() + " 张，原片保留在卡中";
                 screen.invalidate();
@@ -176,28 +174,13 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private boolean isUploaded(File file) {
-        String key = prefKey(file);
-        return prefs.getBoolean("sent_" + key, false);
-    }
-
-    private String prefKey(File file) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            String input = file.getAbsolutePath() + "|" + file.length() + "|" + file.lastModified();
-            byte[] bytes = digest.digest(input.getBytes("UTF-8"));
-            StringBuilder out = new StringBuilder();
-            for (int i = 0; i < bytes.length; i++) out.append(String.format(Locale.US, "%02x", bytes[i]));
-            return out.toString();
-        } catch (Exception error) { return Integer.toHexString(file.getAbsolutePath().hashCode()); }
-    }
-
-
-    private void beginUpload(final List<File> batch) {
+    private void beginUpload(final List<File> batch, final Conflict policy) {
+        final FtpSession ftp = new FtpSession();
+        session = ftp;
         exitAfterStop = false;
         power.start();
         screen.sending = true;
-        screen.cancelling = cancelled = false;
+        screen.cancelling = screen.exiting = false;
         screen.filename = "正在连接手机";
         screen.counter = "0 / " + batch.size();
         screen.percent = screen.batchPercent = 0;
@@ -208,41 +191,41 @@ public final class MainActivity extends Activity {
         background.execute(() -> {
             int done = 0;
             String problem = null;
-            FtpSession ftp = new FtpSession();
-            session = ftp;
             try {
                 long planned = 0;
                 for (File item : batch) {
-                    if (cancelled) break;
+                    if (ftp.stopping()) break;
                     long length = item.length();
                     if (length <= 0) throw new IOException("Photo unavailable");
                     planned += length;
                 }
                 final long total = planned;
                 long confirmed = 0;
-                if (!cancelled) ftp.connect(host, 2121, "camera", pin, "/");
-                final boolean enhanced = !cancelled && ftp.beginBatch(batch.size(), total);
+                if (!ftp.stopping()) ftp.connect(host, 2121, "camera", pin, "/");
+                final boolean enhanced = !ftp.stopping() && ftp.beginBatch(batch.size(), total, policy.name());
                 main.post(() -> {
-                    if (generation != ticket || cancelled) return;
+                    if (generation != ticket) return;
                     screen.link = enhanced ? "手机已确认本批" : "普通 FTP 模式";
                     screen.invalidate();
                 });
                 for (File file : batch) {
-                    if (cancelled) break;
+                    if (ftp.stopping()) break;
                     String name = file.getParentFile().getName() + "_" + file.getName();
                     final long length = Math.max(1L, file.length());
                     final String position = (done + 1) + " / " + batch.size();
                     final long before = confirmed;
                     final long started = SystemClock.uptimeMillis();
                     main.post(() -> {
-                        if (generation != ticket || cancelled) return;
+                        if (generation != ticket) return;
                         screen.filename = name;
                         screen.counter = position;
                         screen.percent = 0;
-                        screen.stats = "开始发送";
+                        screen.stats = policy == Conflict.SKIP ? "正在检查手机同名文件" : "开始发送";
                         screen.invalidate();
                     });
-                    ftp.upload(file, name, new FtpSession.Progress() {
+                    String date = ftp.needsCaptureDate() && !name.matches("[0-9]{8}_.*")
+                            ? PreviewReader.captureDate(file) : null;
+                    if (!ftp.uploadNext(file, name, date, new FtpSession.Progress() {
                         private long last;
                         public void onBytes(long bytes) {
                             long now = SystemClock.uptimeMillis();
@@ -253,7 +236,7 @@ public final class MainActivity extends Activity {
                                             bytes/1048576.0, length/1048576.0,
                                             bytes*1000.0/1048576.0/Math.max(1L,now-started));
                             main.post(() -> {
-                                if (generation != ticket || cancelled) return;
+                                if (generation != ticket) return;
                                 screen.filename = name;
                                 screen.counter = position;
                                 screen.percent = (int)Math.min(100L, bytes * 100L / length);
@@ -262,26 +245,28 @@ public final class MainActivity extends Activity {
                                 screen.invalidate();
                             });
                         }
-                    });
-                    prefs.edit().putBoolean("sent_" + prefKey(file), true).apply();
+                    })) break;
                     done++;
                     confirmed += length;
-                    final int saved = done;
+                    final int skipped = ftp.skippedFiles();
+                    final int saved = done - skipped;
                     final long ack = confirmed;
                     main.post(() -> {
-                        if (generation != ticket || cancelled) return;
-                        screen.link = "手机已保存 " + saved + " / " + batch.size();
+                        if (generation != ticket) return;
+                        screen.link = "手机已保存 " + saved + (skipped > 0 ? "   跳过 " + skipped : " / " + batch.size());
                         screen.batchPercent = (int)Math.min(100L,ack*100L/total);
                         screen.invalidate();
                     });
                 }
+                ftp.finishStoppedBatch();
             } catch (FtpSession.NameConflictException exists) {
-                problem = "手机有同名文件，已停止";
+                problem = "旧接收端命名冲突，请更新手机端";
             } catch (IOException e) {
                 String message = e.getMessage();
-                problem = message != null && message.contains("530") ? "配对码错误，请按 C2 修改" :
+                problem = "Update receiver".equals(message) ? "请更新手机端或选保留副本" :
+                        message != null && message.contains("530") ? "配对码错误，请按 C2 修改" :
                         message != null && message.contains("501") ? "本批大小有变化，请刷新" :
-                        message != null && message.contains("553") ? "请检查手机保存目录或同名文件" :
+                        message != null && message.contains("553") ? "请检查手机目录权限和剩余空间" :
                         message != null && message.contains("552") ? "请检查手机剩余空间" : "请检查网络和手机接收状态";
             } catch (RuntimeException e) {
                 problem = "上传失败，请检查连接和存储卡";
@@ -290,6 +275,7 @@ public final class MainActivity extends Activity {
                 session = null;
             }
             final int count = done;
+            final int skipped = ftp.skippedFiles();
             final String failure = problem;
             main.post(() -> {
                 if (generation != ticket) return;
@@ -297,19 +283,22 @@ public final class MainActivity extends Activity {
                 screen.cancelling = false;
                 screen.sending = false;
                 controls.reset();
-                if (exitAfterStop) { finish(); return; }
-                String status = cancelled ? "已取消" : failure == null ? "上传完成" : failure;
-                notice(status + "   " + count + " / " + batch.size(), !cancelled && failure != null);
+                if (exitAfterStop && failure == null) { finish(); return; }
+                String status = failure != null ? failure : count == batch.size() ? "上传完成" : "已停止";
+                String detail = skipped == 0 ? "已保存 " + count + " / " + batch.size()
+                        : "已保存 " + (count-skipped) + " 张   跳过 " + skipped + " 张";
+                notice(status + "   " + detail, failure != null);
                 scan();
             });
         });
     }
 
     private void cancelUpload() {
-        if (!screen.sending || cancelled) return;
-        screen.cancelling = cancelled = true;
+        if (!screen.sending || screen.cancelling) return;
         FtpSession active = session;
-        if (active != null) active.close();
+        if (active != null) active.requestStop();
+        screen.cancelling = true;
+        screen.exiting = exitAfterStop;
         screen.invalidate();
     }
 
@@ -325,7 +314,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         cancelUpload();
-        power.stop();
+        if (!screen.sending) power.stop();
         super.onStop();
     }
 
@@ -333,7 +322,7 @@ public final class MainActivity extends Activity {
         generation++;
         cancelUpload();
         main.removeCallbacksAndMessages(null);
-        background.shutdownNow();
+        background.shutdown();
         power.stop();
         picker.release();
         wifi.release();

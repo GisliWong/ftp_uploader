@@ -31,10 +31,16 @@ public final class PhotoServer {
         default void onProgress(long bytes, long bytesPerSecond) {}
         default void onSaving() {}
         default void onBatchEnd(boolean complete) {}
+        default void onBatchStopped() {}
+        default void onCopy() {}
         // Runs on the worker before RNTO succeeds. Default behavior preserves the local inbox.
-        default void save(File pending, File finalFile, String alias) throws IOException {
-            Files.move(pending.toPath(), finalFile.toPath());
+        default PhotoNames.Result save(File pending, File finalFile, String alias, PhotoNames.Policy policy) throws IOException {
+            return PhotoNames.publishPrivate(pending, finalFile, policy);
         }
+        default boolean exists(File target, String exif, String alias) throws IOException {
+            return Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS);
+        }
+        default void onSkipped(long bytes) {}
         default boolean external() { return false; }
         default void onFailure() { onStatus("接收已中断，请重新开启"); }
     }
@@ -137,8 +143,11 @@ public final class PhotoServer {
         private boolean checked, renaming;
         // Login lasts for this socket. A batch begins only with XBATCH and ends on its last commit.
         private String task, announced, sizeHint;
-        private int files, saved;
-        private long total, committed, expected;
+        private int files, processed;
+        private boolean policySet;
+        private PhotoNames.Policy policy = PhotoNames.Policy.COPY;
+        private String expectedAlias;
+        private long total, processedBytes, expected;
 
         Session(Socket client) throws IOException {
             this.client = client;
@@ -208,36 +217,89 @@ public final class PhotoServer {
                 return;
             }
             task = f[0];
+            resetPolicy();
             files = (int)n;
             total = bytes;
-            committed = expected = saved = 0;
+            processedBytes = expected = processed = 0;
             sizeHint = announced = null;
             listener.onBatch(files,total);
             reply("200 READY " + task);
         }
 
         private void fileInfo(String arg) throws IOException {
-            String[] f = arg.split(" ",4);
-            if (task == null || pending != null || announced != null || f.length != 4
-                    || !task.equals(f[0]) || positive(f[1]) != saved+1 || !PHOTO.matcher(f[3]).matches()) {
+            boolean dateRequired = policy == PhotoNames.Policy.SKIP && listener.external();
+            String[] f = arg.split(" ",-1);
+            if (task == null || pending != null || announced != null || f.length != (dateRequired ? 6 : 4)
+                    || !task.equals(f[0]) || positive(f[1]) != processed+1 || !PHOTO.matcher(f[3]).matches()) {
                 reply("503 Bad file state");
                 return;
             }
             long bytes = positive(f[2]);
-            long remaining = total - committed - bytes;
-            long later = files - saved - 1;
+            long remaining = total - processedBytes - bytes;
+            long later = files - processed - 1;
             if (bytes <= 0 || bytes > 512 * MIB || remaining < later || remaining > later * 512 * MIB) {
                 reply("501 Invalid file size");
                 return;
+            }
+            String alias = dateRequired ? f[5] : null;
+            String day = dateRequired && !"-".equals(f[4]) ? f[4] : null;
+            if (dateRequired && (!PART.matcher(alias).matches() ||
+                    (day != null && !day.matches("[0-9]{4}:[0-9]{2}:[0-9]{2}")))) {
+                reply("501 Invalid date metadata");
+                return;
+            }
+            if (policy == PhotoNames.Policy.SKIP) {
+                boolean present;
+                try {
+                    present = listener.exists(new File(root, f[3]), day, alias);
+                } catch (IOException | RuntimeException unavailable) {
+                    listener.onStatus("保存失败，无法检查目标文件夹");
+                    reply("553 Destination unavailable");
+                    return;
+                }
+                if (present) {
+                    expected = bytes;
+                    acknowledge(null, true);
+                    return;
+                }
             }
             if (root.getUsableSpace() < bytes + 32*MIB) {
                 listener.onStatus("手机临时空间不足");
                 reply("552 Insufficient storage");
                 return;
             }
+            expectedAlias = alias;
             announced = f[3];
             expected = bytes;
             reply("200 File ready");
+        }
+
+        private void resetPolicy() {
+            policy = PhotoNames.Policy.COPY;
+            policySet = false;
+            expectedAlias = null;
+        }
+
+        // A skip closes exactly one batch position, without a new photo or any saved bytes.
+        private void acknowledge(File target, boolean skipped) throws IOException {
+            String ack = "250 Saved";
+            boolean finished = false;
+            if (task != null) {
+                processedBytes += expected;
+                processed++;
+                ack = (skipped ? "250 SKIPPED " : "250 SAVED ") + task + " " + processed + " " + processedBytes;
+                finished = processed == files;
+                if (finished) {
+                    task = null;
+                    resetPolicy();
+                }
+            }
+            if (skipped) listener.onSkipped(expected);
+            else listener.onReceived(target);
+            expectedAlias = sizeHint = announced = null;
+            expected = 0;
+            if (finished) listener.onBatchEnd(true);
+            reply(ack);
         }
 
         private void command(String verb, String arg) throws IOException {
@@ -245,6 +307,29 @@ public final class PhotoServer {
             renaming = false;
             switch (verb) {
                 case "XBATCH": beginBatch(arg); break;
+                case "XPOLICY":
+                    if (task == null || processed != 0 || policySet || announced != null || pending != null
+                            || !(arg.equals(task + " COPY") || arg.equals(task + " REPLACE")
+                            || arg.equals(task + " SKIP"))) {
+                        reply("503 Invalid batch policy");
+                        break;
+                    }
+                    policySet = true;
+                    policy = PhotoNames.Policy.valueOf(arg.substring(task.length()+1));
+                    String options = policy == PhotoNames.Policy.SKIP
+                            ? (listener.external() ? " SKIP DATE" : " SKIP") : "";
+                    reply("200 POLICY " + task + options);
+                    break;
+                case "XSTOP":
+                    if (task == null || !task.equals(arg) || pending != null || announced != null) {
+                        reply("503 File not committed");
+                        break;
+                    }
+                    task = null;
+                    resetPolicy();
+                    listener.onBatchStopped();
+                    reply("200 Stopped");
+                    break;
                 case "XFILE": fileInfo(arg); break;
                 case "NOOP": reply("200 OK"); break;
                 case "SYST": reply("215 UNIX Type: L8"); break;
@@ -281,31 +366,21 @@ public final class PhotoServer {
                         break;
                     }
                     File target = new File(root, arg);
+                    PhotoNames.Result result;
                     try {
                         listener.onSaving();
-                        listener.save(pending, target, pendingName);
+                        result = listener.save(pending, target, pendingName, policy);
+                        if (result == PhotoNames.Result.COPY) listener.onCopy();
+                        if (result == PhotoNames.Result.SKIPPED) discard();
                     } catch (IOException | RuntimeException e) {
-                        listener.onStatus("保存失败，请检查同名文件、文件夹权限和剩余空间");
+                        listener.onStatus("保存失败，请检查文件夹权限和剩余空间");
                         reply(listener.external() ? "553 Destination unavailable" : "550 Destination unavailable");
                         break;
                     }
                     pending = null;
                     pendingName = null;
                     checked = false;
-                    String ack = "250 Saved";
-                    boolean finished = false;
-                    if (task != null) {
-                        committed += expected;
-                        saved++;
-                        ack = "250 SAVED " + task + " " + saved + " " + committed;
-                        finished = saved == files;
-                        if (finished) task = null;
-                    }
-                    sizeHint = announced = null;
-                    expected = 0;
-                    listener.onReceived(target);
-                    if (finished) listener.onBatchEnd(true);
-                    reply(ack);
+                    acknowledge(target, result == PhotoNames.Result.SKIPPED);
                     break;
                 default: reply("502 Unsupported command");
             }
@@ -334,7 +409,8 @@ public final class PhotoServer {
             }
             // The client-supplied temporary filename is only an alias, never a local path.
             try (ServerSocket port = passive) {
-                if (!PART.matcher(name).matches() || pending != null || (task != null && announced == null)) {
+                if (!PART.matcher(name).matches() || pending != null || (task != null && announced == null)
+                        || (expectedAlias != null && !expectedAlias.equals(name))) {
                     reply("550 Use one temporary .part file at a time");
                     return;
                 }

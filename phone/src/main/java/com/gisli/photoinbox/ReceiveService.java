@@ -129,16 +129,24 @@ public final class ReceiveService extends Service {
                         new PhotoServer.Listener() {
                     @Override public boolean external() { return album != null; }
 
-                    @Override public void save(File temp, File destination, String alias) throws IOException {
+                    @Override public boolean exists(File target, String exif, String alias) throws IOException {
+                        if (session != token) throw new IOException("Stopped");
+                        return album == null ? PhotoServer.Listener.super.exists(target, exif, alias)
+                                : album.exists(target.getName(), exif, alias);
+                    }
+
+                    @Override public PhotoNames.Result save(File temp, File destination, String alias,
+                                                           PhotoNames.Policy policy) throws IOException {
                         if (session != token) throw new IOException("Stopped");
                         if (album == null) {
-                            PhotoServer.Listener.super.save(temp, destination, alias);
+                            return PhotoServer.Listener.super.save(temp, destination, alias, policy);
                         } else {
-                            album.save(temp, destination.getName(), alias, () -> session == token);
+                            PhotoNames.Result result = album.save(temp, destination.getName(), alias, policy, () -> session == token);
                             // A verified original is already in the selected tree. On restart
                             // the FTP server also removes any leftover private staging files.
                             try { java.nio.file.Files.deleteIfExists(temp.toPath()); }
                             catch (IOException ignored) {}
+                            return result;
                         }
                     }
 
@@ -157,6 +165,15 @@ public final class ReceiveService extends Service {
                     }
                     public void onReceived(File file) {
                         post(token, () -> { progress.saved(); changed(); });
+                    }
+                    public void onSkipped(long bytes) {
+                        post(token, () -> { progress.skipped(bytes); changed(); });
+                    }
+                    public void onCopy() {
+                        post(token, () -> progress.copy());
+                    }
+                    public void onBatchStopped() {
+                        post(token, () -> { progress.stopped(); changed(); });
                     }
                     public void onBatchEnd(boolean complete) {
                         post(token, () -> { progress.end(complete); changed(); });
@@ -212,7 +229,7 @@ public final class ReceiveService extends Service {
 
     private void publish() {
         if (observer != null) observer.changed(host, code, progress.sessionCount,
-                progress.title() + "\n" + progress.summary(),
+                progress.activityStatus(),
                 !progress.active() ? -1 : progress.unknown() ? -2 : progress.percent());
     }
 

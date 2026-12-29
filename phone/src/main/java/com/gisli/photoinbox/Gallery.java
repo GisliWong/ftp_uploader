@@ -1,209 +1,38 @@
 package com.gisli.photoinbox;
 
-import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
-import android.graphics.drawable.GradientDrawable;
 import android.media.ExifInterface;
-import android.os.Handler;
-import android.os.Looper;
-import android.util.LruCache;
-import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.BaseAdapter;
-import android.widget.FrameLayout;
-import android.widget.GridView;
-import android.widget.ImageView;
-import android.widget.TextView;
-
+import android.os.ParcelFileDescriptor;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import android.os.ParcelFileDescriptor;
-import java.io.IOException;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Locale;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
-/** A live view of completed camera transfers. Call refresh() after each successful rename. */
-public final class Gallery extends GridView {
-    static final int WHITE = 0xfff4f5f0, GREEN = 0xffd3f574, MUTED = 0xffa1abb4;
-    private static final int SURFACE = 0xff1c2126;
-    private final Activity activity;
-    private final File directory;
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final ThreadPoolExecutor scanner = worker(1);
-    private final ThreadPoolExecutor thumbnails = worker(56);
-    private final LruCache<PhotoEntry, Bitmap> cache = new LruCache<PhotoEntry, Bitmap>(
-            (int) Math.min(16L << 20, Runtime.getRuntime().maxMemory() / 8)) {
-        @Override protected int sizeOf(PhotoEntry file, Bitmap image) {
-            return image.getAllocationByteCount();
-        }
-    };
-    private final Tiles tiles = new Tiles();
-    private PhotoEntry[] files = new PhotoEntry[0];
-    private CountListener listener;
-    private PhotoViewer viewer;
-    private volatile boolean released;
-    private boolean scanned;
+/** I/O only. The Compose grid and viewer share the EXIF-aware decoder. */
+final class Gallery {
+    private Gallery() {}
 
-    public interface CountListener { void onCount(int count); }
-
-    public Gallery(Activity activity, File directory) {
-        super(activity);
-        this.activity = activity;
-        this.directory = directory;
-        setColumnWidth(dp(activity, 96));
-        setNumColumns(AUTO_FIT);
-        setHorizontalSpacing(dp(activity, 4));
-        setVerticalSpacing(dp(activity, 4));
-        setStretchMode(STRETCH_COLUMN_WIDTH);
-        setVerticalScrollBarEnabled(false);
-        setAdapter(tiles);
-        setOnItemClickListener((parent, view, position, id) -> {
-            if (released || position >= files.length || viewer != null) return;
-            // Keep this snapshot while the viewer is open, even if more transfers arrive.
-            viewer = new PhotoViewer(activity, files, position);
-            viewer.setOnDismissListener(dialog -> viewer = null);
-            viewer.show();
+    static PhotoEntry[] scan(Context activity) {
+        File directory = new File(activity.getFilesDir(), "photos");
+        File[] result = directory.listFiles(f -> {
+            String name = f.getName().toLowerCase(Locale.US);
+            return !name.startsWith(".") && (name.endsWith(".jpg")
+                    || name.endsWith(".jpeg") || name.endsWith(".arw")) && f.isFile();
         });
-        refresh();
-    }
-
-    static ThreadPoolExecutor worker(int maxQueue) {
-        return new ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<Runnable>(maxQueue), new ThreadPoolExecutor.DiscardOldestPolicy());
-    }
-
-    public void setCountListener(CountListener listener) {
-        this.listener = listener;
-        if (listener != null) listener.onCount(files.length);
-    }
-
-    public int countPhotos() { return files.length; }
-
-    public void refresh() {
-        if (released) return;
-        scanner.execute(() -> {
-            File[] result = directory.listFiles(f -> {
-                String name = f.getName().toLowerCase(Locale.US);
-                return !name.startsWith(".") && (name.endsWith(".jpg")
-                        || name.endsWith(".jpeg") || name.endsWith(".arw")) && f.isFile();
-            });
-            ArrayList<PhotoEntry> all = new ArrayList<>();
-            if (result != null) for (File f : result) all.add(new PhotoEntry(f));
-            AlbumStorage album = AlbumStorage.current(activity);
-            if (album != null) album.appendPhotos(all);
-            PhotoEntry[] snapshot = all.toArray(new PhotoEntry[0]);
-            Arrays.sort(snapshot, Comparator.comparingLong(PhotoEntry::lastModified).reversed()
-                    .thenComparing(PhotoEntry::getName));
-            main.post(() -> {
-                if (released || (scanned && Arrays.equals(files, snapshot))) return;
-                scanned = true;
-                int first = getFirstVisiblePosition();
-                PhotoEntry anchor = first > 0 && first < files.length ? files[first] : null;
-                int top = getChildCount() == 0 ? 0 : getChildAt(0).getTop();
-                files = snapshot;
-                thumbnails.getQueue().clear();
-                tiles.notifyDataSetChanged();
-                if (anchor != null) {
-                    int index = Arrays.asList(files).indexOf(anchor);
-                    if (index >= 0) setSelectionFromTop(index, top);
-                }
-                if (listener != null) listener.onCount(files.length);
-                invalidate();
-            });
-        });
-    }
-
-    public void release() {
-        released = true;
-        listener = null;
-        if (viewer != null) viewer.dismiss();
-        scanner.shutdownNow();
-        thumbnails.shutdownNow();
-        main.removeCallbacksAndMessages(null);
-        cache.evictAll();
-    }
-
-    private final class Tiles extends BaseAdapter {
-        @Override public int getCount() { return files.length; }
-        @Override public PhotoEntry getItem(int position) { return files[position]; }
-        @Override public long getItemId(int position) { return position; }
-
-        @Override public View getView(int position, View convert, ViewGroup parent) {
-            Tile tile = convert == null ? new Tile(activity) : (Tile) convert;
-            PhotoEntry file = files[position];
-            tile.file = file;
-            tile.setContentDescription(file.getName());
-            Bitmap cached = cache.get(file);
-            tile.bind(cached, false);
-            if (cached == null && !released) {
-                int side = Math.min(512, Math.max(getColumnWidth(), 260));
-                thumbnails.execute(() -> {
-                    if (released || tile.file != file) return;
-                    Bitmap image = decode(activity, file, side);
-                    main.post(() -> {
-                        if (released) return;
-                        if (image != null) cache.put(file, image);
-                        if (tile.file == file) tile.bind(image, true);
-                    });
-                });
-            }
-            return tile;
-        }
-    }
-
-    private static final class Tile extends FrameLayout {
-        final ImageView photo;
-        final TextView chip;
-        volatile PhotoEntry file;
-
-        Tile(Context context) {
-            super(context);
-            setBackgroundColor(SURFACE);
-            photo = new ImageView(context);
-            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            addView(photo, new LayoutParams(-1, -1));
-            chip = new TextView(context);
-            chip.setTextColor(WHITE);
-            chip.setTextSize(10);
-            chip.setLetterSpacing(.06f);
-            int margin = dp(context, 5);
-            chip.setPadding(margin, margin / 2, margin, margin / 2);
-            GradientDrawable badge = new GradientDrawable();
-            badge.setColor(0xbd101316);
-            badge.setCornerRadius(margin * .7f);
-            chip.setBackground(badge);
-            LayoutParams params = new LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM);
-            params.setMargins(margin, margin, margin, margin);
-            addView(chip, params);
-        }
-
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthSpec),
-                    MeasureSpec.EXACTLY));
-        }
-
-        void bind(Bitmap image, boolean done) {
-            photo.setImageBitmap(image);
-            boolean raw = isRaw(file), failed = done && image == null;
-            chip.setVisibility(raw || failed ? VISIBLE : GONE);
-            chip.setText(raw ? "RAW" : "无法预览");
-            ((LayoutParams) chip.getLayoutParams()).gravity =
-                    failed ? Gravity.CENTER : Gravity.START | Gravity.BOTTOM;
-            chip.requestLayout();
-        }
-    }
-
-    static int dp(Context context, float value) {
-        return Math.round(context.getResources().getDisplayMetrics().density * value);
+        ArrayList<PhotoEntry> all = new ArrayList<>();
+        if (result != null) for (File f : result) all.add(new PhotoEntry(f));
+        AlbumStorage album = AlbumStorage.current(activity);
+        if (album != null) album.appendPhotos(all);
+        PhotoEntry[] snapshot = all.toArray(new PhotoEntry[0]);
+        Arrays.sort(snapshot, Comparator.comparingLong(PhotoEntry::lastModified).reversed()
+                .thenComparing(PhotoEntry::getName));
+        return snapshot;
     }
 
     static boolean isRaw(PhotoEntry file) { return file.getName().toLowerCase(Locale.US).endsWith(".arw"); }

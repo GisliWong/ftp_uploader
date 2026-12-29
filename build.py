@@ -1,4 +1,4 @@
-"""Offline Android build for Sony PMCA and the companion phone app."""
+"""Build the Sony PMCA app and the Compose phone receiver, then sign locally."""
 
 import argparse
 import os
@@ -93,7 +93,9 @@ def check_apk(apk, aapt, package, minimum):
             or "launchable-activity:" not in info):
         raise RuntimeError("Unexpected package, minimum API, or missing launcher activity.")
     with ZipFile(apk) as archive:
-        if [p for p in archive.namelist() if p.endswith(".dex")] != ["classes.dex"]:
+        if "classes.dex" not in archive.namelist():
+            raise RuntimeError("Missing classes.dex.")
+        if minimum == 10 and [p for p in archive.namelist() if p.endswith(".dex")] != ["classes.dex"]:
             raise RuntimeError("Expected exactly one classes.dex.")
         if minimum == 10:
             if not archive.read("classes.dex").startswith(b"dex\n035\0"):
@@ -105,6 +107,26 @@ def check_apk(apk, aapt, package, minimum):
                 if (not icon.endswith("/ic_launcher.png")
                         or not archive.read(icon).startswith(b"\x89PNG\r\n\x1a\n")):
                     raise RuntimeError("PMCA requires a PNG bitmap launcher icon.")
+
+
+def compose_apk():
+    project = ROOT / "phone"
+    wrapper = project / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    gradle = os.environ.get("GRADLE_EXECUTABLE") or (
+        str(wrapper) if wrapper.is_file() else shutil.which("gradle"))
+    if not gradle:
+        raise RuntimeError("Install Gradle 9.4.1 or set GRADLE_EXECUTABLE.")
+    android, _ = find_sdk()
+    env = os.environ.copy()
+    env["ANDROID_HOME"] = str(android.parents[2])
+    command = [gradle, "-p", str(project), ":assembleRelease", "--console=plain"]
+    if os.environ.get("GRADLE_OFFLINE") == "1":
+        command.append("--offline")
+    subprocess.run(command, env=env, check=True)
+    apks = list((project / "build/outputs/apk/release").glob("*-unsigned.apk"))
+    if len(apks) != 1:
+        raise RuntimeError("Expected one unsigned Compose release package.")
+    return apks[0]
 
 
 def build(module, output):
@@ -129,28 +151,32 @@ def build(module, output):
     print(f"Building {filename} (API {minimum})", flush=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix=module + "-") as work:
         work = Path(work)
-        gen, classes = work / "gen", work / "classes"
-        gen.mkdir()
-        classes.mkdir()
-        unsigned = work / "unsigned.apk"
-        run(aapt, "package", "-m", "-J", gen, "-M", manifest, "-S", src / "res",
-            "-I", android, "-F", unsigned)
-        sources = sorted((src / "java").rglob("*.java")) + sorted(gen.rglob("*.java"))
-        run(jdk("javac"), "-encoding", "UTF-8", "-source", "8", "-target", "8",
-            "-Xlint:-options", "-classpath", android, "-d", classes, *sources)
-        jar = work / "classes.jar"
-        with ZipFile(jar, "w") as archive:
-            for item in sorted(classes.rglob("*.class")):
-                archive.write(item, item.relative_to(classes))
-        dex = work / "dex.zip"
-        run(jdk("java"), "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8",
-            "--release", "--min-api", minimum, "--lib", android, "--output", dex, jar)
-        with ZipFile(dex) as bytecode, ZipFile(unsigned, "a") as apk:
-            for item in bytecode.namelist():
-                apk.writestr(item, bytecode.read(item), compress_type=ZIP_DEFLATED)
-        aligned = work / "aligned.apk"
+        if camera:
+            gen, classes = work / "gen", work / "classes"
+            gen.mkdir()
+            classes.mkdir()
+            unsigned = work / "unsigned.apk"
+            run(aapt, "package", "-m", "-J", gen, "-M", manifest, "-S", src / "res",
+                "-I", android, "-F", unsigned)
+            sources = sorted((src / "java").rglob("*.java")) + sorted(gen.rglob("*.java"))
+            run(jdk("javac"), "-encoding", "UTF-8", "-source", "8", "-target", "8",
+                "-Xlint:-options", "-classpath", android, "-d", classes, *sources)
+            jar = work / "classes.jar"
+            with ZipFile(jar, "w") as archive:
+                for item in sorted(classes.rglob("*.class")):
+                    archive.write(item, item.relative_to(classes))
+            dex = work / "dex.zip"
+            run(jdk("java"), "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8",
+                "--release", "--min-api", minimum, "--lib", android, "--output", dex, jar)
+            with ZipFile(dex) as bytecode, ZipFile(unsigned, "a") as apk:
+                for item in bytecode.namelist():
+                    apk.writestr(item, bytecode.read(item), compress_type=ZIP_DEFLATED)
+            aligned = work / "aligned.apk"
+        else:
+            aligned = compose_apk()
         signed = work / filename
-        run(align, "4", unsigned, aligned)
+        if camera:
+            run(align, "4", unsigned, aligned)
         store, password = signing_key()
         run(*signer, "sign", "--ks", store, "--ks-key-alias", "local",
             "--ks-pass", f"file:{password}", "--min-sdk-version", minimum,

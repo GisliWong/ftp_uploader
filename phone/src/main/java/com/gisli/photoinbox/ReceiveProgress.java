@@ -4,8 +4,8 @@ import java.util.Locale;
 
 /** Independent counters for the open receiver and the currently announced camera batch. */
 final class ReceiveProgress {
-    private int total, done;
-    private long totalBytes, saved, size, current, rate;
+    private int total, done, copies, skipped;
+    private long totalBytes, saved, skippedBytes, size, current, rate;
     private boolean saving;
     private String file, state;
     int sessionCount;
@@ -16,8 +16,8 @@ final class ReceiveProgress {
         clearFile();
         total = files;
         totalBytes = bytes;
-        done = 0;
-        saved = 0;
+        done = copies = skipped = 0;
+        saved = skippedBytes = 0;
         state = "已收到本批信息";
     }
 
@@ -50,6 +50,21 @@ final class ReceiveProgress {
         state = "照片已保存";
     }
 
+    void skipped(long bytes) {
+        done++;
+        skipped++;
+        skippedBytes += bytes;
+        clearFile();
+        state = "已跳过同名照片";
+    }
+
+    void copy() { copies++; }
+
+    void stopped() {
+        clearFile();
+        state = "本批已停止，等待下一批";
+    }
+
     void end(boolean complete) {
         clearFile();
         if (!complete && (state.startsWith("保存失败") || state.contains("空间不足") || state.contains("不完整"))) return;
@@ -61,8 +76,8 @@ final class ReceiveProgress {
                 || state.startsWith("保存失败") || state.contains("空间不足") || state.contains("不完整"))) return;
         clearFile();
         if ("相机已连接".equals(text)) {
-            total = done = 0;
-            saved = totalBytes = 0;
+            total = done = copies = skipped = 0;
+            saved = skippedBytes = totalBytes = 0;
         }
         state = text;
     }
@@ -83,16 +98,18 @@ final class ReceiveProgress {
     boolean unknown() { return active() && size == 0; }
     int percent() {
         if (totalBytes == 0) return 0;
-        return done == total ? 100 : (int)Math.min(99,(saved+current)*100L/totalBytes);
+        return done == total ? 100 : (int)Math.min(99,(saved+skippedBytes+current)*100L/totalBytes);
     }
 
     String title() {
-        if (!active()) return state;
+        if (!active()) return copies > 0 ? state + " · 另存 " + copies + " 张" : state;
         String position = total == 0 ? "" : " " + (done+1) + "/" + total;
         return (saving ? "保存中" : "接收中") + position + "  " + file;
     }
 
     String summary() {
+        if (!active() && skipped > 0) return "本批已处理 " + done + "/" + total + " 张  ·  已保存 "
+                + (done-skipped) + " 张  ·  跳过 " + skipped + " 张";
         if (!active()) return total > 0 ? "本批已存 " + done + "/" + total + " 张  ·  "
                 + amount(saved) + " / " + amount(totalBytes) : "本次已保存 " + sessionCount + " 张";
         if (saving) return "正在写入相册  ·  " + amount(current);
@@ -100,10 +117,16 @@ final class ReceiveProgress {
                 + (size > 0 ? " / " + amount(size) : "") + (rate > 0 ? "  ·  " + amount(rate) + "/s" : "");
     }
 
+    // The transfer page already displays the session count above this text.
+    String activityStatus() {
+        return active() || total > 0 ? title() + "\n" + summary() : title();
+    }
+
     String expanded() {
         String result = summary();
         if (active() && totalBytes != 0) result += "\n整批 " + percent() + "%  ·  "
-                + amount(saved+current) + " / " + amount(totalBytes);
+                + (skipped > 0 ? "已保存 " + (done-skipped) + " 张  ·  跳过 " + skipped + " 张"
+                : amount(saved+current) + " / " + amount(totalBytes));
         if (total != 0 || active()) result += "\n本次接收已保存 " + sessionCount + " 张";
         return result;
     }

@@ -25,12 +25,12 @@ final class CameraScreen extends View {
     private float w, h, scale;
     String wifi = "设置网络", format = "JPEG + RAW", summary = "扫描中", status = "";
     String filename = "", counter = "";
-    boolean sending, cancelling, failed;
+    boolean sending, cancelling, exiting, failed;
     int percent, batchPercent;
     String link = "", stats = "";
     String photoName = "", photoInfo = "", review = "";
-    final Bitmap[] images = new Bitmap[PAGE_SIZE];
-    final boolean[] loaded = new boolean[PAGE_SIZE];
+    final Bitmap[] images = new Bitmap[MAX_TILES];
+    final boolean[] loaded = new boolean[MAX_TILES];
     private int pressed = -1;
 
     CameraScreen(MainActivity activity, CameraControls focus) {
@@ -79,7 +79,7 @@ final class CameraScreen extends View {
 
     private void home(Canvas c) {
         text(c, "FTP Uploader", .036f*w, .55f*w, .065f*h, 31, WHITE, Paint.Align.LEFT);
-        text(c, "2.4 GHz   /   v1.6", .56f*w, .964f*w, .065f*h, 21, OFF, Paint.Align.RIGHT);
+        text(c, "2.4 GHz   /   v1.7", .56f*w, .964f*w, .065f*h, 21, OFF, Paint.Align.RIGHT);
         for (int i = 0; i < ROWS; i++) {
             float y = (.13f + i * .115f) * h;
             boolean selected = focus.row == i;
@@ -144,10 +144,14 @@ final class CameraScreen extends View {
                 .064f*h, 25, WHITE, Paint.Align.LEFT);
         text(c, "已选 " + focus.marked.cardinality() + " 张", .64f*w, .97f*w,
                 .064f*h, 24, SELECTED, Paint.Align.RIGHT);
-        int first = focus.photo / PAGE_SIZE * PAGE_SIZE;
-        for (int i = 0; i < PAGE_SIZE && first + i < focus.available; i++) {
-            float l = (.03f + .318f * (i % 3))*w, t = (.13f + .304f * (i / 3))*h;
-            float r = l + .304f*w, b = t + .283f*h;
+        int first = focus.firstPhoto();
+        boolean single = focus.tiles == 1;
+        int cols = single ? 1 : focus.tiles == PAGE_SIZE ? 3 : 4;
+        int rows = focus.tiles / cols;
+        float gap = 6*scale, tw = (.96f*w + gap)/cols, th = ((single ? .68f : .60f)*h + gap)/rows;
+        for (int i = 0; i < focus.tiles && first + i < focus.available; i++) {
+            float l = .02f*w + tw*(i%cols), t = (single ? .116f : .125f)*h + th*(i/cols);
+            float r = l + tw - gap, b = t + th - gap;
             boolean selected = focus.photo == first + i;
             int fg = selected ? SELECTED : TILE;
             block(c,l,t,r,b,fg);
@@ -164,15 +168,24 @@ final class CameraScreen extends View {
             } else {
                 text(c, loaded[i] ? "无预览" : "...", l+edge,r-edge,(t+b)/2,20,OFF,Paint.Align.CENTER);
             }
-            float side = 28*scale;
+            float side = (cols == 4 ? 21 : 28)*scale;
             boolean checked = focus.marked.get(first+i);
             block(c,l+edge,t+edge,l+edge+side,t+edge+side,checked ? SELECTED : 0xbb202831);
             if (checked) ink.icon(c, ICON_CHECK,l+edge+side/2,t+edge+side/2,side,BLACK);
             else text(c,""+(first+i+1),l+edge+1,l+edge+side-1,t+edge+side/2,16,WHITE,Paint.Align.CENTER);
         }
-        center(c,photoName + "   " + photoInfo,.77f,21,WHITE);
-        center(c,"左右或拨轮选图   上下翻页   中央键勾选",.86f,20,OFF);
-        center(c,focus.marked.cardinality() > 0 ? "Fn 上传已选    MENU 返回" : "勾选后按 Fn 上传    MENU 返回",.95f,21,SELECTED);
+        center(c,photoName + "   " + photoInfo,single ? .842f : .773f,21,WHITE);
+        if (!single) center(c,"左右或拨轮选图   上下翻页   C3 放大",.859f,20,OFF);
+        String next = single ? "十二图" : cols == 4 ? "六图" : "大图";
+        // Draw the index grid directly so it also works without a system symbol font.
+        float left = .05f*w, mid = .95f*h;
+        for (int i = 0; i < 9; i++) {
+            float x = left + (i % 3) * 10 * scale;
+            float y = mid + ((i / 3 - 1) * 7 - 2.5f) * scale;
+            block(c, x, y, x + 8*scale, y + 5*scale, SELECTED);
+        }
+        text(c, "索引键 " + next, left + 36*scale, .38f*w, mid, 20, SELECTED, Paint.Align.LEFT);
+        text(c, "中央键勾选   Fn 确认   MENU 返回", .39f*w, .95f*w, mid, 20, SELECTED, Paint.Align.RIGHT);
     }
 
     private void folders(Canvas c) {
@@ -208,11 +221,14 @@ final class CameraScreen extends View {
          "相机连同一网络或手机 2.4 GHz 热点","用 C1 输入手机 IP，C2 输入配对码","每次重新开启接收都要更新配对码"},
         {"按键说明","主页拨轮选择，中央键确认，MENU 返回","C3 切换照片格式，Fn 刷新存储卡",
          "输入时用方向键选择数字，中央键输入","C1 左移，C2 右移，C4 退格，Fn 保存","按 MENU 放弃当前输入"},
-        {"选择上传内容","开始上传里可选图、选文件夹或全部待传","选图时左右换图，上下翻页",
+        {"选择上传内容","左右换图，上下翻页，索引键或 C1 换视图","索引键在 AF/MF/AEL 拨杆中央",
          "选文件夹时上下移动，左右翻页","中央键勾选或取消，Fn 查看上传数量","选择开始上传并按中央键确认"},
-        {"传输与原片","只上传当前格式的待传文件","JPEG 和 ARW 分开计数，卡上原片保留",
-         "无预览也可按文件名选择原片","传输中按 MENU 可停止，已传文件保留","FTP 明文传输，请使用可信网络"},
-        {"关于与版权","FTP Uploader  v1.6    A7R II / PMCA","独立开发，非索尼官方应用",
+        {"传输与原片","可重复选择当前格式的全部有效照片","JPEG 和 ARW 分开计数，卡上原片保留",
+         "无预览也可按文件名选择原片","按 MENU 确认停止后，传完本张再停","FTP 明文传输，请使用可信网络"},
+        {"重复上传","确认页按 C3 放大键或左右键切换",
+         "保留副本  同名自动加编号，默认使用","覆盖  校验成功后替换同名原片",
+         "跳过  发送前查同一目录，同名就跳过","请同时更新手机端，选择仅对本批有效"},
+        {"关于与版权","FTP Uploader  v1.7    A7R II / PMCA","独立开发，非索尼官方应用",
          "应用与照片版权归各自权利人","Noto Sans SC   SIL OFL 1.1","Lucide / Feather   ISC / MIT"},
         {"项目说明","项目负责人  Gisli","github.com/GisliWong",
          "本项目开源，免费使用","负责人不收取费用，也不从中获利","若您付费获取本应用，请联系卖方"},
@@ -238,11 +254,11 @@ final class CameraScreen extends View {
         switch (focus.page) {
             case MODES:
                 title = "开始上传";
-                tip = format + "    待传 " + focus.available + " 张";
-                options = new String[] {"选图上传", "按文件夹上传", "全部待传"};
+                tip = format + "    共 " + focus.available + " 张";
+                options = new String[] {"选图上传", "按文件夹上传", "全部上传"};
                 break;
             case REVIEW:
-                title = focus.byFolder ? "上传已选文件夹？" : focus.subset ? "上传已选照片？" : "上传全部待传照片？";
+                title = focus.byFolder ? "上传已选文件夹？" : focus.subset ? "上传已选照片？" : "上传全部照片？";
                 tip = review;
                 options = new String[] {"返回", "开始上传"};
                 break;
@@ -253,23 +269,30 @@ final class CameraScreen extends View {
                 break;
             default:
                 title = "停止上传？";
-                tip = "已传照片保留，未传照片可重试";
+                tip = "本张保存完成后停止，不再发送下一张";
                 options = new String[] {"继续上传", "停止并返回", "停止并退出"};
         }
         block(c,0,0,w,h,0xc0000000);
         block(c,.10f*w,.095f*h,.90f*w,.91f*h,TILE);
         center(c,title,.20f,29,WHITE);
         center(c,tip,.31f,21,OFF);
+        if (focus.page == REVIEW) {
+            String policy = focus.policy == Conflict.REPLACE ? "覆盖，替换原文件" :
+                    focus.policy == Conflict.SKIP ? "跳过，同名不发送" : "保留副本，自动编号";
+            center(c,"C3 放大键或左右键    " + policy, .395f,20,
+                    focus.policy == Conflict.REPLACE ? ALERT : SELECTED);
+        }
         for (int i=0; i<options.length; i++) {
-            float y = (options.length == 3 ? .387f : .45f) + .136f*i;
+            float y = (options.length == 3 ? .387f : .478f) + .136f*i;
             block(c,.16f*w,y*h,.84f*w,(y+.116f)*h,i==focus.choice?SELECTED:DARK);
             center(c,options[i],y+.058f,25,i==focus.choice?BLACK:WHITE);
         }
-        center(c,"拨轮选择    中央键确认    MENU 返回",.848f,19,OFF);
+        center(c, focus.page == REVIEW ? "上下或拨轮选择    中央键确认    MENU 返回" :
+                "拨轮选择    中央键确认    MENU 返回",.848f,19,OFF);
     }
 
     private void transfer(Canvas c) {
-        center(c, cancelling ? "正在取消" : link, .082f, 25, WHITE);
+        center(c, cancelling ? (exiting ? "已确认退出，正在收尾" : "已确认停止，正在收尾") : link, .082f, 25, WHITE);
         center(c, filename, .214f, 26, WHITE);
         center(c, "本张   " + counter + "     " + percent + "%", .333f, 23, SELECTED);
         block(c,.07f*w,.391f*h,.93f*w,.427f*h,TILE);
@@ -278,7 +301,7 @@ final class CameraScreen extends View {
         center(c,"整批进度    " + batchPercent + "%",.644f,25,WHITE);
         block(c,.07f*w,.708f*h,.93f*w,.753f*h,TILE);
         block(c,.07f*w,.708f*h,(.07f+.86f*batchPercent/100f)*w,.753f*h,WHITE);
-        center(c,"MENU 选择停止或退出    原片保留在卡中",.90f,20,OFF);
+        center(c,cancelling ? "传完本张即停止，请勿关机或断网" : "MENU 选择停止或退出    原片保留在卡中",.90f,20,cancelling ? SELECTED : OFF);
     }
 
     private int hit(float x, float y) {

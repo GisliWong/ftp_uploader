@@ -3,13 +3,20 @@ package com.gisli.ftpuploader;
 /** One focus index per page. Key presses, taps and the highlight use the same index. */
 final class CameraControls {
     static final int NONE = 0, UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4, OK = 5,
-            BACK = 6, ERASE = 7, NEXT = 8, PREV = 9, FN = 10, C1 = 11, C2 = 12, C3 = 13;
+            BACK = 6, ERASE = 7, NEXT = 8, PREV = 9, FN = 10, C1 = 11, C2 = 12, C3 = 13,
+            IMAGE_INDEX = 14;
     static final int WIFI = 0, IP = 1, PIN = 2, FORMAT = 3, SCAN = 4, SEND = 5, ROWS = 6;
     static final int NO_ACTION = -1, EXIT = 6, STOP = 7, ACCEPT_IP = 8, ACCEPT_PIN = 9;
     static final int HOME = 0, MODES = 1, PICK = 2, QUIT = 3, INTERRUPT = 4, REVIEW = 5;
     static final int UPLOAD = 10, STOP_AND_EXIT = 11;
-    static final int PAGE_SIZE = 6, FOLDERS = 6, GUIDE = 7, FOLDER_ROWS = 5;
-    static final int GUIDE_PAGES = 7;
+    static final int PAGE_SIZE = 6, MAX_TILES = 12, FOLDERS = 6, GUIDE = 7, FOLDER_ROWS = 5;
+    static final int GUIDE_PAGES = 8;
+    int tiles = PAGE_SIZE;
+    enum Conflict { COPY, REPLACE, SKIP }
+    Conflict policy = Conflict.COPY;
+    private int gridTiles = PAGE_SIZE;
+
+    int firstPhoto() { return photo / tiles * tiles; }
     int folder, guide;
     boolean byFolder;
     final java.util.BitSet chosen = new java.util.BitSet();
@@ -27,12 +34,12 @@ final class CameraControls {
         }
     }
 
-    void openModes(java.util.List<java.io.File> pending) {
-        openModes(pending.size());
+    void openModes(java.util.List<java.io.File> scanned) {
+        openModes(scanned.size());
         java.util.LinkedHashMap<java.io.File,Integer> keys = new java.util.LinkedHashMap<java.io.File,Integer>();
         group = new int[available];
         for (int i=0; i<available; i++) {
-            java.io.File parent = pending.get(i).getParentFile();
+            java.io.File parent = scanned.get(i).getParentFile();
             Integer index = keys.get(parent);
             if (index == null) {
                 index = folders.size();
@@ -63,6 +70,7 @@ final class CameraControls {
         page = HOME;
         choice = photo = available = folder = 0;
         byFolder = subset = false;
+        policy = Conflict.COPY;
         group = new int[0];
         folders.clear();
         chosen.clear();
@@ -99,17 +107,31 @@ final class CameraControls {
             return NO_ACTION;
         }
         if (page == PICK) {
-            if (direction != 0) {
+            if (action == C3) {
+                if (tiles == 1) tiles = gridTiles;
+                else { gridTiles = tiles; tiles = 1; }
+            } else if (action == IMAGE_INDEX || action == C1) {
+                if (tiles != 1) gridTiles = tiles;
+                tiles = tiles == PAGE_SIZE ? 1 : tiles == 1 ? MAX_TILES : PAGE_SIZE;
+            } else if (direction != 0) {
                 if (action == UP || action == DOWN)
-                    photo = Math.max(0, Math.min(available - 1, photo + direction * PAGE_SIZE));
+                    photo = Math.max(0, Math.min(available - 1, photo + direction * tiles));
                 else photo = (photo + available + direction) % available;
             } else if (action == OK) marked.flip(photo);
             else if (action == FN && marked.cardinality() > 0) { subset = true; prompt(REVIEW); }
             else if (action == BACK) prompt(MODES);
             return NO_ACTION;
         }
+        if (page == REVIEW && (action == C3 || action == LEFT || action == RIGHT)) {
+            Conflict[] modes = Conflict.values();
+            int step = action == LEFT ? -1 : 1;
+            policy = modes[(policy.ordinal() + step + modes.length) % modes.length];
+            choice = 0;
+            return NO_ACTION;
+        }
         if (action == BACK) {
             if (page == REVIEW) {
+                policy = Conflict.COPY;
                 page = byFolder ? FOLDERS : subset ? PICK : MODES;
                 choice = byFolder ? 1 : subset ? 0 : 2;
             }
@@ -156,9 +178,20 @@ final class CameraControls {
             case 522: case 525: case 528: case 635: return NEXT;
             case 523: case 526: case 529: case 634: return PREV;
             case 520: return FN;
+            // ILCE-7RM2 rear control 10. Some bodies report the individual button function.
+            case 638: // ISV_KEY_AEL_AFMF
+            case 532: // ISV_KEY_AEL
+            case 533: // ISV_KEY_AFMF
+                return IMAGE_INDEX;
+            case 589: // ISV_KEY_SLI_AF_MF_AEL is the lever itself (control 8).
+                return NONE;
             case 622: return C1;
             case 623: return C2;
-            case 659: return C3;
+            case 659: // ISV_KEY_CUSTOM3
+            case 607: // ISV_KEY_EXPAND_FOCUS (magnifier)
+            case 588: // ISV_KEY_CUSTOM
+            case 662: // ISV_KEY_VGRIP_CUSTOM3
+                return C3;
         }
         switch (android) {
             case 19: return UP;
@@ -168,6 +201,7 @@ final class CameraControls {
             case 23: case 66: return OK;
             case 4: case 82: return BACK;
             case 67: return ERASE;
+            case 168: return scan == 0 ? C3 : NONE; // Android KEYCODE_ZOOM_IN
             default: return NONE;
         }
     }

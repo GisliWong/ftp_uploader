@@ -45,10 +45,40 @@ public final class FtpSession {
     private InputStream input;
     private OutputStream output;
     private String reply;
-    private boolean supportsBatches;
+    private boolean supportsBatches, managed, skip, needsDate;
+    private int skipped;
+    public int skippedFiles() { return skipped; }
+    public boolean needsCaptureDate() { return needsDate; }
+    private volatile boolean stopRequested;
+
+    /** A request closes the gate for the next file, never the socket of the current one. */
+    public void requestStop() { stopRequested = true; }
+    public boolean stopping() { return stopRequested; }
+
+    public boolean uploadNext(File file, String remoteName, Progress progress) throws IOException {
+        return uploadNext(file, remoteName, null, progress);
+    }
+
+    public boolean uploadNext(File file, String remoteName, String captureDate, Progress progress) throws IOException {
+        if (stopRequested) return false;
+        upload(file, remoteName, captureDate, progress);
+        return true;
+    }
+
+    public void finishStoppedBatch() throws IOException {
+        if (stopRequested && task != null && managed) {
+            expect("Stop batch",send("XSTOP " + task),200);
+            clearBatch();
+        }
+    }
+
+    private void clearBatch() {
+        task = null;
+        managed = skip = needsDate = false;
+    }
     private String task;
-    private int totalFiles, savedFiles;
-    private long totalBytes, savedBytes;
+    private int totalFiles, processedFiles;
+    private long totalBytes, processedBytes;
 
     public FtpSession() {}
 
@@ -87,22 +117,57 @@ public final class FtpSession {
 
     /** Called for a confirmed selection, never as part of pairing. */
     public boolean beginBatch(int count, long bytes) throws IOException {
+        return beginBatch(count, bytes, false);
+    }
+
+    public boolean beginBatch(int count, long bytes, boolean replace) throws IOException {
+        return beginBatch(count, bytes, replace ? "REPLACE" : "COPY");
+    }
+
+    public boolean beginBatch(int count, long bytes, String policy) throws IOException {
+        if (!"COPY".equals(policy) && !"REPLACE".equals(policy) && !"SKIP".equals(policy))
+            throw new IOException("Invalid conflict policy");
         if (output == null || task != null || count < 1 || bytes < count)
             throw new IOException("Invalid batch");
-        if (!supportsBatches) return false;
+        clearBatch();
+        skipped = 0;
+        if (!supportsBatches) {
+            if (!"COPY".equals(policy)) throw new IOException("Update receiver");
+            return false;
+        }
         String id = UUID.randomUUID().toString();
         expect("Batch",send("XBATCH " + id + " " + count + " " + bytes),200);
         if (!("200 READY " + id).equals(reply)) throw new IOException("Batch not acknowledged");
         totalFiles = count;
         totalBytes = bytes;
-        savedFiles = 0;
-        savedBytes = 0;
+        processedFiles = 0;
+        processedBytes = 0;
         task = id;
+        int response = send("XPOLICY " + id + " " + policy);
+        skip = "SKIP".equals(policy);
+        if (skip) {
+            // Require explicit agreement. Older phones cannot make a pre-transfer decision.
+            String ready = "200 POLICY " + id + " SKIP";
+            needsDate = (ready + " DATE").equals(reply);
+            if (!needsDate && !ready.equals(reply)) {
+                close();
+                throw new IOException("Update receiver");
+            }
+            managed = true;
+        } else {
+            if (response == 200 && ("200 POLICY " + id).equals(reply)) managed = true;
+            else if (response != 502 && response != 500) throw new IOException("Policy rejected");
+            if (!"COPY".equals(policy) && !managed) throw new IOException("Update receiver");
+        }
         return true;
     }
 
     /** Require SIZE so a server without size verification cannot silently overwrite a photo. */
     public void upload(File file, String remoteName, Progress progress) throws IOException {
+        upload(file, remoteName, null, progress);
+    }
+
+    private void upload(File file, String remoteName, String captureDate, Progress progress) throws IOException {
         boolean complete = false;
         try {
             validate(remoteName);
@@ -115,15 +180,27 @@ public final class FtpSession {
             long length = file.length();
             long modified = file.lastModified();
             if (length <= 0 || !file.isFile()) throw new IOException("Photo unavailable");
-            requireAbsent(remoteName);
-            if (task != null) {
-                expect("File metadata",send("XFILE " + task + " " + (savedFiles+1) + " "
-                        + length + " " + remoteName),200);
-            }
+            boolean receiverNames = task != null && managed;
+            if (!receiverNames) remoteName = availableName(remoteName);
             // Preserve the camera's local file day as a fallback for images without EXIF.
             String shot = modified > 0 ? new java.text.SimpleDateFormat("yyyyMMdd",
                     java.util.Locale.US).format(new java.util.Date(modified)) + "-" : "";
             String temp = "pmca-" + shot + UUID.randomUUID().toString() + ".part";
+            if (task != null) {
+                String metadata = "XFILE " + task + " " + (processedFiles+1) + " " + length + " " + remoteName;
+                if (needsDate) {
+                    if (captureDate != null && !captureDate.matches("[0-9]{4}:[0-9]{2}:[0-9]{2}"))
+                        throw new IOException("Invalid photo date");
+                    metadata += " " + (captureDate == null ? "-" : captureDate) + " " + temp;
+                }
+                int answer = send(metadata);
+                if (skip && answer == 250) {
+                    receipt(length, true);
+                    complete = true;
+                    return;
+                }
+                expect("File metadata", answer, 200);
+            }
             FileInputStream photo = new FileInputStream(file);
             try {
                 transfer(photo, temp, length, progress);
@@ -138,19 +215,10 @@ public final class FtpSession {
                 throw new IOException("Photo changed during upload");
             }
             // FTP has no portable atomic rename-if-absent. Use a dedicated server directory.
-            requireAbsent(remoteName);
+            if (!receiverNames) requireAbsent(remoteName);
             expect("Rename source", send("RNFR " + temp), 350);
             expect("Rename target", send("RNTO " + remoteName), 250);
-            if (task != null) {
-                savedFiles++;
-                savedBytes += length;
-                String receipt = "250 SAVED " + task + " " + savedFiles + " " + savedBytes;
-                if (!receipt.equals(reply)) throw new IOException("Missing save receipt");
-                if (savedFiles == totalFiles) {
-                    if (savedBytes != totalBytes) throw new IOException("Invalid batch total");
-                    task = null;
-                }
-            }
+            if (task != null) receipt(length, skip && reply.startsWith("250 SKIPPED "));
             complete = true;
         } catch (IOException error) {
             throw timedOut ? new IOException("FTP timed out") : error;
@@ -158,6 +226,31 @@ public final class FtpSession {
             // A failed STOR can leave unread completion replies on the control connection.
             if (!complete) close();
         }
+    }
+
+    // Receipts advance by logical batch position, even without a data socket.
+    private void receipt(long length, boolean omitted) throws IOException {
+        int next = processedFiles + 1;
+        long bytes = processedBytes + length;
+        String ack = (omitted ? "250 SKIPPED " : "250 SAVED ") + task + " " + next + " " + bytes;
+        if (!ack.equals(reply)) throw new IOException("Missing save receipt");
+        if (next == totalFiles && bytes != totalBytes) throw new IOException("Invalid batch total");
+        processedFiles = next;
+        processedBytes = bytes;
+        if (omitted) skipped++;
+        if (next == totalFiles) clearBatch();
+    }
+
+    private String availableName(String requested) throws IOException {
+        int dot = requested.lastIndexOf('.');
+        if (dot < 1) dot = requested.length();
+        for (int i=0; i<10000; i++) {
+            String name = i == 0 ? requested : requested.substring(0,dot) + "_" + i + requested.substring(dot);
+            int code = send("SIZE " + name);
+            if (code == 550) return name;
+            expect("Check destination",code,213);
+        }
+        throw new NameConflictException();
     }
 
     private void requireAbsent(String name) throws IOException {

@@ -136,11 +136,27 @@ final class AlbumStorage {
         } catch (IOException | RuntimeException ignore) { return null; }
     }
 
-    Uri save(File temp, String name, String alias, BooleanSupplier active) throws IOException {
+    private String displayName(Uri document) throws IOException {
+        try (Cursor row = resolver.query(document,new String[]{Document.COLUMN_DISPLAY_NAME},null,null,null)) {
+            if (row == null || !row.moveToFirst() || row.isNull(0)) throw new IOException("Missing name");
+            return row.getString(0);
+        }
+    }
+
+    // Look up the same directory as save(), without creating a date folder or a staging file.
+    boolean exists(String name, String exif, String alias) throws IOException {
+        PhotoNames target = new PhotoNames(name, exif, alias);
+        Uri folder = find(base, target.folder);
+        return folder != null && find(folder, target.name) != null;
+    }
+
+    // Stage first. Never open a previously saved original for writing.
+    PhotoNames.Result save(File temp, String name, String alias, PhotoNames.Policy policy, BooleanSupplier active) throws IOException {
         PhotoNames target = new PhotoNames(name, shot(temp), alias);
         Uri folder = find(base,target.folder);
         if (folder == null) folder = create(base,Document.MIME_TYPE_DIR,target.folder);
-        if (find(folder,target.name) != null) throw new IOException("Name already exists");
+        if (policy == PhotoNames.Policy.SKIP && find(folder, target.name) != null)
+            return PhotoNames.Result.SKIPPED;
         Uri output = create(folder, "application/octet-stream",
                 "pmca-" + UUID.randomUUID() + ".part");
         boolean committed = false;
@@ -159,16 +175,45 @@ final class AlbumStorage {
                 if (c == null || !c.moveToFirst() || c.isNull(0) || c.getLong(0) != temp.length())
                     throw new IOException("Incomplete document");
             }
-            if (!active.getAsBoolean() || find(folder,target.name) != null) throw new IOException("Unavailable");
-            Uri published = DocumentsContract.renameDocument(resolver,output,target.name);
-            if (published == null) throw new IOException("Rename unavailable");
-            output = published;
-            try (Cursor c = resolver.query(output,new String[]{Document.COLUMN_DISPLAY_NAME},null,null,null)) {
-                if (c == null || !c.moveToFirst() || !target.name.equals(c.getString(0)))
-                    throw new IOException("Provider changed name");
-            }
-            committed = true;
-            return published;
+            if (!active.getAsBoolean()) throw new IOException("Stopped");
+            final Uri directory = folder;
+            final Uri staged = output;
+            PhotoPublisher<Uri> publisher = new PhotoPublisher<Uri>() {
+                @Override java.util.Set<String> names() throws IOException {
+                    java.util.Set<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+                    try (Cursor rows = children(directory)) {
+                        if (rows == null) throw new IOException("No directory");
+                        while (rows.moveToNext()) if (!rows.isNull(1)) names.add(rows.getString(1));
+                    }
+                    return names;
+                }
+                @Override Uri original(String name) throws IOException {
+                    Uri doc = find(directory,name);
+                    if (doc == null) return null;
+                    try (Cursor row = resolver.query(doc, new String[]{Document.COLUMN_MIME_TYPE,
+                            Document.COLUMN_FLAGS, Document.COLUMN_DISPLAY_NAME}, null,null,null)) {
+                        if (row == null || !row.moveToFirst() || Document.MIME_TYPE_DIR.equals(row.getString(0))
+                                || (row.getInt(1) & Document.FLAG_SUPPORTS_RENAME) == 0
+                                || !name.equals(row.getString(2))) return null;
+                        return doc;
+                    }
+                }
+                @Override Uri rename(Uri doc, String to) throws IOException {
+                    if (find(directory,to) != null) throw new java.nio.file.FileAlreadyExistsException(to);
+                    Uri next = DocumentsContract.renameDocument(resolver, doc, to);
+                    if (next == null) throw new IOException("Cannot rename");
+                    return next;
+                }
+                @Override void verify(Uri doc, String to) throws IOException {
+                    if (!to.equals(displayName(doc))) throw new IOException("Provider changed name");
+                }
+                @Override void remove(Uri doc) throws IOException {
+                    if (!DocumentsContract.deleteDocument(resolver, doc)) throw new IOException("Cannot remove");
+                }
+            };
+            PhotoNames.Result result = publisher.publish(staged, target.name, policy, active);
+            committed = result != PhotoNames.Result.SKIPPED;
+            return result;
         } finally {
             if (!committed) {
                 try { DocumentsContract.deleteDocument(resolver,output); }

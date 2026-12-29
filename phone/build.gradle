@@ -1,0 +1,51 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.2.1'
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.2.10'
+    }
+}
+
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+android {
+    namespace = 'com.gisli.photoinbox'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'com.gisli.photoinbox'
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 7
+        versionName = '1.5'
+        testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+    buildTypes {
+        debug { applicationIdSuffix = ".debug" }
+        release {
+            minifyEnabled = false
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.foundation:foundation:1.10.4'
+    implementation 'androidx.compose.animation:animation:1.10.4'
+    implementation 'androidx.compose.material3:material3:1.4.0'
+    implementation 'androidx.compose.ui:ui:1.10.4'
+    implementation 'androidx.compose.ui:ui-tooling-preview:1.10.4'
+    debugImplementation 'androidx.compose.ui:ui-tooling:1.10.4'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4:1.10.4'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest:1.10.4'
+}

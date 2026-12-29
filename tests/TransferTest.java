@@ -70,7 +70,7 @@ public final class TransferTest {
             }
             for (Path entry : entries) Files.delete(entry);
         }
-        System.out.println("PASS: pairing without submission, JPG/ARW, receipts, independent tasks, conflict, cancel, retry and cleanup");
+        System.out.println("PASS: pairing without submission, JPG/ARW, receipts, independent tasks, cancel, retry and cleanup");
     }
 
     private static void run(Path work) throws Exception {
@@ -112,12 +112,7 @@ public final class TransferTest {
                 sameBytes(inbox.resolve(JPG), jpg);
                 sameBytes(inbox.resolve(RAW), raw);
                 check(events.completed == 1,"first batch fully saved");
-                try {
-                    batch.upload(rawFile, JPG, null);
-                    throw new AssertionError("Existing destination accepted");
-                } catch (FtpSession.NameConflictException expected) {
-                    sameBytes(inbox.resolve(JPG), jpg);
-                }
+                // Repeats and overwrite are exercised separately by RepeatUploadTest.
             } finally {
                 batch.close();
             }

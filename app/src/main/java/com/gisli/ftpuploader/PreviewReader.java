@@ -21,6 +21,42 @@ final class PreviewReader implements Closeable {
     private boolean little;
     int orientation = 1;
 
+    // Read only the Exif date tags needed to predict the receiver's date directory.
+    private long exifOffset, tiffBase, tiffLimit;
+
+    static String captureDate(File file) throws IOException {
+        PreviewReader source = new PreviewReader(file);
+        try {
+            return source.readDate();
+        } finally {
+            source.close();
+        }
+    }
+
+    private String readDate() throws IOException {
+        if (exifOffset < 8 || tiffBase + exifOffset + 2 > tiffLimit) return null;
+        long pos = tiffBase + exifOffset;
+        input.seek(pos);
+        int fields = word();
+        if (fields > 512 || pos + 2 + 12L * fields > tiffLimit) return null;
+        String fallback = null;
+        for (int i = 0; i < fields; i++) {
+            input.seek(pos + 2 + 12L * i);
+            int tag = word();
+            if ((tag != 0x9003 && tag != 0x9004) || word() != 2 || number() < 10) continue;
+            long start = tiffBase + number();
+            if (start + 10 > tiffLimit) continue;
+            input.seek(start);
+            byte[] date = new byte[10];
+            input.readFully(date);
+            String day = new String(date, "US-ASCII");
+            if (!day.matches("[0-9]{4}:[0-9]{2}:[0-9]{2}")) continue;
+            if (tag == 0x9003) return day;
+            fallback = day;
+        }
+        return fallback;
+    }
+
     PreviewReader(File file) throws IOException {
         input = new RandomAccessFile(file, "r");
         try {
@@ -92,6 +128,12 @@ final class PreviewReader implements Closeable {
         for (int i = 0; i < count; i++) {
             input.seek(pos + 2 + i*12L);
             int tag = word(), type = word();
+            if (depth == 0 && tag == 0x8769 && type == 4 && number() == 1) {
+                exifOffset = number();
+                tiffBase = base;
+                tiffLimit = limit;
+                continue;
+            }
             if (tag != 0x201 && tag != 0x202 && tag != 0x111 && tag != 0x117
                     && tag != 0x112 && tag != 0x14a) continue;
             long n = number();
