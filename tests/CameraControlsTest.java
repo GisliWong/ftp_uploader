@@ -31,6 +31,10 @@ public class CameraControlsTest {
         check(!repeatable(IMAGE_INDEX), "holding the index button must not cycle repeatedly");
         check(decode(589, 23) == NONE, "lever movement must not select or switch views");
         check(decode(575, 0) == NONE, "infrared index is not the body button");
+        check(decode(207, 23) == NONE, "playback button is ignored");
+        check(decode(515, 23) == NONE, "movie recording button is ignored");
+        check(decode(207, 0) == NONE && decode(515, 0) == NONE,
+                "playback and movie button scans are unbound");
         check(c.press(decode(638, 0), false) == NO_ACTION && c.page == HOME && c.tiles == 6,
                 "index shortcut is inactive at home");
         check(c.press(ERASE, false) == NO_ACTION && c.row == IP, "C4 at home");

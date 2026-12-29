@@ -1,12 +1,12 @@
 # FTP Uploader for Sony A7R II
 
-**English** · [简体中文](README_zhs.md) · [1.7 / 1.5 release notes in Chinese](RELEASE-1.7-1.5.md)
+**English** · [简体中文](README_zhs.md) · [Camera 1.8 release notes](RELEASE-1.8.md) · [1.7 / 1.5 release notes in Chinese](RELEASE-1.7-1.5.md)
 
 Send original JPEG and Sony ARW files from a Sony A7R II to an Android phone over local Wi-Fi. Select individual files, whole card folders or every photo matching the format filter. You can send photos again at any time. The camera leaves the originals on the card untouched.
 
 | App | Environment | Build output |
 | --- | --- | --- |
-| [FTP Uploader 1.7](app/src/main) | Sony A7R II (ILCE-7RM2) with PlayMemories Camera Apps (PMCA), API 10 | `dist/CameraUploader.apk` |
+| [FTP Uploader 1.8](app/src/main) | Sony A7R II (ILCE-7RM2) with PlayMemories Camera Apps (PMCA), API 10 | `dist/CameraUploader.apk` |
 | [Photo Inbox 1.5](phone/src/main) · 相机收片 | Android 8.0 and later, API 26+ | `dist/PhotoInbox.apk` |
 
 Both interfaces use Simplified Chinese. The camera's bitmap font covers its menus even on firmware with limited Chinese glyphs. Other camera models and firmware versions may behave differently.
@@ -23,6 +23,8 @@ Both interfaces use Simplified Chinese. The camera's bitmap font covers its menu
 6. Open **相册** (Album) to filter by JPEG or RAW while reception continues. Tap a photo to view it, swipe to browse, double-tap or pinch to zoom, and use **导出原图** to export an original. Some RAW files have no preview. Back closes the viewer and then returns from the album to **传输**.
 
 ## Camera controls
+
+The camera app handles its own navigation, selection and shortcuts. It consumes unused button events on every screen, including the Sony Playback button (scan code 207) and MOVIE button (scan code 515). These keys are not passed to the Android window's default handler. The camera firmware continues to manage its physical power controls and safety behavior. This fix addresses the reported A7R II behavior where pressing Playback or MOVIE in the app blanks the screen, displays a data recovery message and restarts the camera. Please verify the update on the intended camera.
 
 | Screen | Controls |
 | --- | --- |

@@ -185,6 +185,9 @@ final class CameraControls {
                 return IMAGE_INDEX;
             case 589: // ISV_KEY_SLI_AF_MF_AEL is the lever itself (control 8).
                 return NONE;
+            case 207: // ISV_KEY_PLAY. Playback belongs to the camera, not this app.
+            case 515: // ISV_KEY_STASTOP. Do not start movie recording from this app.
+                return NONE;
             case 622: return C1;
             case 623: return C2;
             case 659: // ISV_KEY_CUSTOM3

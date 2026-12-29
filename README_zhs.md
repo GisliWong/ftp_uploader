@@ -1,17 +1,19 @@
 # FTP Uploader · 索尼 A7R II 无线传图
 
-[English](README.md) · **简体中文** · [v1.7 / v1.5 更新日志](RELEASE-1.7-1.5.md)
+[English](README.md) · **简体中文** · [相机端 v1.8 更新说明](RELEASE-1.8.md) · [v1.7 / v1.5 更新日志](RELEASE-1.7-1.5.md)
 
 在索尼 A7R II 上打开 FTP Uploader，通过局域网把 JPEG 和 ARW 原片传到 Android 手机。可以只选几张、按存储卡文件夹上传，或一次传完当前格式的全部照片。已传过的照片可以重复选择，卡上原片始终保留。手机可以边收片边浏览。
 
 | 应用 | 运行环境 | 构建产物 |
 | --- | --- | --- |
-| [相机端 FTP Uploader 1.7](app/src/main) | 支持 PlayMemories Camera Apps（PMCA）的索尼 A7R II（ILCE-7RM2），API 10 | `dist/CameraUploader.apk` |
+| [相机端 FTP Uploader 1.8](app/src/main) | 支持 PlayMemories Camera Apps（PMCA）的索尼 A7R II（ILCE-7RM2），API 10 | `dist/CameraUploader.apk` |
 | [手机端相机收片 1.5](phone/src/main) | Android 8.0 及以上，API 26+ | `dist/PhotoInbox.apk` |
 
 两端均使用简体中文。相机端内置菜单字形和图标，兼容中文字体不完整的机身。其他机型及固件的按键和网络行为可能不同。
 
 **请只在可信的局域网内使用。** FTP 明文传输配对码和照片。不要将接收端暴露在公网，传完请停止接收。
+
+相机端 v1.8 会在应用所有页面拦截未使用的机身按键，不再交给 Android 窗口默认处理。播放键和 MOVIE 键已明确列为不执行应用操作。此版本修复 A7R II 上报告的按键后黑屏、自动显示数据恢复提示并重启的问题。机身电源开关和固件安全控制仍由相机管理。
 
 ## 第一次传图
 

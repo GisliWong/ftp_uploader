@@ -52,7 +52,9 @@ public final class MainActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int action = decode(event.getScanCode(), event.getKeyCode());
-        if (action == NONE) return super.dispatchKeyEvent(event);
+        // Do not hand unused Sony camera buttons to Android's default handler.
+        // The physical power button and firmware safety controls are managed outside Activity dispatch.
+        if (action == NONE) return true;
         // Consume both edges so the focused view cannot trigger a second action on release.
         if (event.getAction() == KeyEvent.ACTION_DOWN &&
                 (event.getRepeatCount() == 0 || repeatable(action))) handle(action);
